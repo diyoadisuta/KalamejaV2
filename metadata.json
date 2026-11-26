@@ -1,0 +1,6 @@
+{
+  "name": "KalaMeja",
+  "description": "Studio mockup kalender meja custom lengkap dengan pengaturan ukuran fisik, penyesuaian foto per bulan, pilihan ring & dudukan, serta ekspor PNG resolusi tinggi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
