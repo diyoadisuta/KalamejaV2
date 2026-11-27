@@ -1,0 +1,307 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStatus(status) {
+      return status is string && status in ['draft', 'review', 'approved', 'printing', 'done'];
+    }
+
+    function isValidCalendarConfig(cfg) {
+      return cfg is map
+        && cfg.keys().size() <= 40
+        && cfg.keys().hasAll([
+          'calendarType', 'designMode', 'previewMode', 'printSides', 'sheetCount',
+          'presetId', 'widthCm', 'heightCm', 'standBaseCm',
+          'customCoverSize', 'frontCoverWidthCm', 'frontCoverHeightCm',
+          'backCoverWidthCm', 'backCoverHeightCm',
+          'layout', 'photoRatio', 'photoPaddingMm', 'photoRadiusPx', 'fontStyle',
+          'year', 'startOnMonday', 'showHolidays',
+          'coverTitle', 'coverSubtitle', 'brandFooter', 'accentColor',
+          'bindingStyle', 'wallBindingStyle', 'wireColorId', 'standColorId', 'paperThemeId',
+          'cameraAngle', 'backdropId', 'showRulers'
+        ])
+        && cfg.keys().hasOnly([
+          'calendarType', 'designMode', 'previewMode', 'printSides', 'sheetCount',
+          'presetId', 'widthCm', 'heightCm', 'standBaseCm',
+          'customCoverSize', 'frontCoverWidthCm', 'frontCoverHeightCm',
+          'backCoverWidthCm', 'backCoverHeightCm',
+          'layout', 'photoRatio', 'photoPaddingMm', 'photoRadiusPx', 'fontStyle',
+          'year', 'startOnMonday', 'showHolidays',
+          'coverTitle', 'coverSubtitle', 'brandFooter', 'accentColor',
+          'bindingStyle', 'wallBindingStyle', 'wireColorId', 'standColorId', 'paperThemeId',
+          'cameraAngle', 'backdropId', 'showRulers'
+        ])
+        && cfg.calendarType in ['desk', 'wall']
+        && cfg.designMode in ['builder', 'ready-artwork']
+        && cfg.previewMode in ['3d', '2d']
+        && cfg.printSides in ['single', 'double']
+        && cfg.sheetCount is int && cfg.sheetCount >= 1 && cfg.sheetCount <= 16
+        && cfg.presetId is string && cfg.presetId.size() >= 1 && cfg.presetId.size() <= 40
+        && cfg.widthCm is number && cfg.widthCm >= 8 && cfg.widthCm <= 100
+        && cfg.heightCm is number && cfg.heightCm >= 6 && cfg.heightCm <= 120
+        && cfg.standBaseCm is number && cfg.standBaseCm >= 0 && cfg.standBaseCm <= 10
+        && cfg.customCoverSize is bool
+        && cfg.frontCoverWidthCm is number && cfg.frontCoverWidthCm >= 6 && cfg.frontCoverWidthCm <= 100
+        && cfg.frontCoverHeightCm is number && cfg.frontCoverHeightCm >= 6 && cfg.frontCoverHeightCm <= 120
+        && cfg.backCoverWidthCm is number && cfg.backCoverWidthCm >= 6 && cfg.backCoverWidthCm <= 100
+        && cfg.backCoverHeightCm is number && cfg.backCoverHeightCm >= 6 && cfg.backCoverHeightCm <= 120
+        && cfg.layout in ['split-left', 'split-right', 'top-photo', 'full-bleed']
+        && cfg.photoRatio is number && cfg.photoRatio >= 30 && cfg.photoRatio <= 80
+        && cfg.photoPaddingMm is number && cfg.photoPaddingMm >= 0 && cfg.photoPaddingMm <= 20
+        && cfg.photoRadiusPx is number && cfg.photoRadiusPx >= 0 && cfg.photoRadiusPx <= 32
+        && cfg.fontStyle in ['modern', 'editorial', 'mono']
+        && cfg.year is int && cfg.year >= 2020 && cfg.year <= 2050
+        && cfg.startOnMonday is bool
+        && cfg.showHolidays is bool
+        && cfg.coverTitle is string && cfg.coverTitle.size() <= 120
+        && cfg.coverSubtitle is string && cfg.coverSubtitle.size() <= 160
+        && cfg.brandFooter is string && cfg.brandFooter.size() <= 120
+        && cfg.accentColor is string && cfg.accentColor.size() <= 20
+        && cfg.bindingStyle in ['wire-o', 'wood-block', 'tent-fold']
+        && cfg.wallBindingStyle in ['spiral-hanger', 'klep-seng', 'mata-ayam']
+        && cfg.wireColorId is string && cfg.wireColorId.size() <= 40
+        && cfg.standColorId is string && cfg.standColorId.size() <= 40
+        && cfg.paperThemeId is string && cfg.paperThemeId.size() <= 40
+        && cfg.cameraAngle in ['front', 'left-34', 'right-34', 'back', 'top', 'flat']
+        && cfg.backdropId is string && cfg.backdropId.size() <= 40
+        && cfg.showRulers is bool;
+    }
+
+    function isValidImageAdjustments(img) {
+      return img is map
+        && img.keys().hasAll([
+          'src', 'fit', 'zoom', 'offsetX', 'offsetY', 'rotation',
+          'flipX', 'brightness', 'contrast', 'saturation', 'filterPreset'
+        ])
+        && img.keys().hasOnly([
+          'src', 'fileName', 'naturalWidth', 'naturalHeight', 'fit', 'zoom',
+          'offsetX', 'offsetY', 'rotation', 'flipX', 'brightness', 'contrast',
+          'saturation', 'filterPreset'
+        ])
+        && img.src is string && img.src.size() <= 380000
+        && (!('fileName' in img) || (img.fileName is string && img.fileName.size() <= 180))
+        && (!('naturalWidth' in img) || (img.naturalWidth is int && img.naturalWidth >= 0 && img.naturalWidth <= 20000))
+        && (!('naturalHeight' in img) || (img.naturalHeight is int && img.naturalHeight >= 0 && img.naturalHeight <= 20000))
+        && img.fit in ['cover', 'contain']
+        && img.zoom is number && img.zoom >= 0.5 && img.zoom <= 2.5
+        && img.offsetX is number && img.offsetX >= -100 && img.offsetX <= 100
+        && img.offsetY is number && img.offsetY >= -100 && img.offsetY <= 100
+        && img.rotation is number && img.rotation >= -180 && img.rotation <= 180
+        && img.flipX is bool
+        && img.brightness is number && img.brightness >= 60 && img.brightness <= 140
+        && img.contrast is number && img.contrast >= 60 && img.contrast <= 140
+        && img.saturation is number && img.saturation >= 0 && img.saturation <= 160
+        && img.filterPreset in ['none', 'warm', 'mono', 'muted', 'crisp'];
+    }
+
+    function isValidPageFace(face) {
+      return face is map
+        && face.keys().hasAll(['id', 'monthIndex', 'label', 'shortLabel', 'caption', 'image'])
+        && face.keys().hasOnly(['id', 'monthIndex', 'label', 'shortLabel', 'caption', 'image'])
+        && face.id is string && face.id.size() >= 1 && face.id.size() <= 128
+        && face.monthIndex is int && face.monthIndex >= -2 && face.monthIndex <= 11
+        && face.label is string && face.label.size() <= 80
+        && face.shortLabel is string && face.shortLabel.size() <= 40
+        && face.caption is string && face.caption.size() <= 160
+        && isValidImageAdjustments(face.image);
+    }
+
+    // Validation Blueprint: MockupJob
+    function isValidJob(data, jobId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'ownerId', 'title', 'clientName', 'notes', 'status',
+          'calendarType', 'sheetCount', 'printSides', 'dimensionsLabel',
+          'thumbnail', 'config', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'clientName', 'notes', 'status',
+          'calendarType', 'sheetCount', 'printSides', 'dimensionsLabel',
+          'thumbnail', 'config', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == jobId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.clientName is string && data.clientName.size() <= 120
+        && data.notes is string && data.notes.size() <= 600
+        && isValidStatus(data.status)
+        && data.calendarType in ['desk', 'wall']
+        && data.sheetCount is int && data.sheetCount >= 1 && data.sheetCount <= 16
+        && data.printSides in ['single', 'double']
+        && data.dimensionsLabel is string && data.dimensionsLabel.size() >= 1 && data.dimensionsLabel.size() <= 60
+        && data.thumbnail is string && data.thumbnail.size() <= 180000
+        && isValidCalendarConfig(data.config)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MockupJobSheet
+    function isValidJobSheet(data, jobId, sheetDocId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'jobId', 'ownerId', 'sheetNumber', 'front', 'back', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'jobId', 'ownerId', 'sheetNumber', 'front', 'back', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == sheetDocId
+        && isValidId(data.jobId) && data.jobId == jobId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.sheetNumber is int && data.sheetNumber >= 1 && data.sheetNumber <= 16
+        && isValidPageFace(data.front)
+        && isValidPageFace(data.back)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Master Gate helpers for /jobs/{jobId}/sheets/{sheetDocId}
+    function isParentJobOwner(jobId) {
+      return exists(/databases/$(database)/documents/jobs/$(jobId))
+        && get(/databases/$(database)/documents/jobs/$(jobId)).data.ownerId == request.auth.uid;
+    }
+
+    function isParentJobEditable(jobId) {
+      return isParentJobOwner(jobId)
+        && get(/databases/$(database)/documents/jobs/$(jobId)).data.status != 'done';
+    }
+
+    function isParentJobEditableAfter(jobId) {
+      return existsAfter(/databases/$(database)/documents/jobs/$(jobId))
+        && getAfter(/databases/$(database)/documents/jobs/$(jobId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/jobs/$(jobId)).data.status != 'done';
+    }
+
+    // =========================================================================
+    // Collection: /jobs/{jobId}
+    // =========================================================================
+    match /jobs/{jobId} {
+      allow get: if isSignedIn()
+        && isVerified()
+        && isValidId(jobId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && isVerified()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(jobId)
+        && isValidJob(incoming(), jobId)
+        && incoming().status != 'done'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(jobId)
+        && isValidJob(incoming(), jobId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'done'
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update job metadata / workflow status from Job List
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'clientName', 'notes', 'status', 'updatedAt'
+          ])
+          ||
+          // Action 2: Save full mockup studio state & config changes
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'clientName', 'notes', 'status', 'calendarType',
+            'sheetCount', 'printSides', 'dimensionsLabel', 'thumbnail',
+            'config', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn()
+        && isVerified()
+        && isValidId(jobId)
+        && existing().ownerId == request.auth.uid;
+
+      // =======================================================================
+      // Subcollection: /jobs/{jobId}/sheets/{sheetDocId}
+      // =======================================================================
+      match /sheets/{sheetDocId} {
+        allow get: if isSignedIn()
+          && isVerified()
+          && isValidId(jobId)
+          && isValidId(sheetDocId)
+          && existing().ownerId == request.auth.uid
+          && existing().jobId == jobId
+          && isParentJobOwner(jobId);
+
+        allow list: if isSignedIn()
+          && isVerified()
+          && isValidId(jobId)
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.jobId == jobId;
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(jobId)
+          && isValidId(sheetDocId)
+          && isValidJobSheet(incoming(), jobId, sheetDocId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentJobEditableAfter(jobId);
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidId(jobId)
+          && isValidId(sheetDocId)
+          && isValidJobSheet(incoming(), jobId, sheetDocId)
+          && existing().ownerId == request.auth.uid
+          && existing().jobId == jobId
+          && incoming().id == existing().id
+          && incoming().jobId == existing().jobId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sheetNumber', 'front', 'back', 'updatedAt'
+          ])
+          && isParentJobEditable(jobId);
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(jobId)
+          && isValidId(sheetDocId)
+          && existing().ownerId == request.auth.uid
+          && existing().jobId == jobId
+          && isParentJobOwner(jobId);
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   Box,
   ChevronLeft,
@@ -6,13 +7,20 @@ import {
   Download,
   FileImage,
   Ruler,
+  Save,
   Square,
 } from 'lucide-react';
 import { Calendar3DViewer, type Calendar3DViewerHandle } from './components/Calendar3DViewer';
 import { CalendarMockup } from './components/CalendarMockup';
 import { InspectorPanel } from './components/InspectorPanel';
+import { JobListView } from './components/JobListView';
 import { OverviewGrid } from './components/OverviewGrid';
 import { PrintSpecSheet } from './components/PrintSpecSheet';
+import { SaveJobModal } from './components/SaveJobModal';
+import {
+  UploadPreviewModal,
+  type MappedUploadAssignment,
+} from './components/UploadPreviewModal';
 import {
   cmToPx300Dpi,
   createInitialSheets,
@@ -23,16 +31,30 @@ import {
   SAMPLE_PHOTOS,
   STUDIO_BACKDROPS,
 } from './data/calendarData';
+import { auth, googleProvider } from './firebase';
+import {
+  createMockupJob,
+  deleteMockupJob,
+  duplicateMockupJob,
+  loadJobSheets,
+  subscribeUserJobs,
+  updateMockupJobFull,
+  updateMockupJobMetadata,
+} from './services/jobService';
 import type {
   CalendarConfig,
   CalendarSheet,
+  CalendarType,
   CameraAngle,
   ImageAdjustments,
   InspectorTab,
+  JobStatus,
+  MockupJobRecord,
   PageConfig,
   PrintSides,
   SheetSide,
   SizePreset,
+  StagedUploadItem,
   WorkspaceView,
 } from './types/calendar';
 import {
@@ -40,6 +62,7 @@ import {
   exportStudioMockupPng,
   triggerDataUrlDownload,
 } from './utils/exportMockup';
+import { readImageFileWithMeta } from './utils/imageCompression';
 
 const CAMERA_ANGLES_3D: Array<{ id: CameraAngle; label: string }> = [
   { id: 'front', label: 'Depan' },
@@ -68,14 +91,83 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Auth & Job List (Firestore CRUD) state
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [jobs, setJobs] = useState<MockupJobRecord[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [activeJobTitle, setActiveJobTitle] = useState<string>('');
+  const [activeJobClient, setActiveJobClient] = useState<string>('');
+  const [activeJobNotes, setActiveJobNotes] = useState<string>('');
+  const [activeJobStatus, setActiveJobStatus] = useState<JobStatus>('draft');
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [saveModalMode, setSaveModalMode] = useState<'create' | 'update'>('create');
+  const [isSavingJob, setIsSavingJob] = useState(false);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+
+  // Batch Upload Per-Page Preview state
+  const [stagedUploads, setStagedUploads] = useState<StagedUploadItem[]>([]);
+  const [uploadPreviewOpen, setUploadPreviewOpen] = useState(false);
+
   const viewer3dRef = useRef<Calendar3DViewerHandle | null>(null);
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     window.setTimeout(() => {
       setNotice((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3000);
   }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!user || !user.emailVerified) {
+      setJobs([]);
+      setJobsLoading(false);
+      return;
+    }
+    setJobsLoading(true);
+    const unsub = subscribeUserJobs(
+      user.uid,
+      (list) => {
+        setJobs(list);
+        setJobsLoading(false);
+      },
+      () => {
+        setJobsLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [user]);
+
+  const handleSignIn = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showNotice('Berhasil masuk dengan akun Google.');
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        showNotice('Gagal masuk dengan Google. Coba lagi.');
+      }
+    }
+  }, [showNotice]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut(auth);
+    setActiveJobId(null);
+    setActiveJobTitle('');
+    setActiveJobClient('');
+    setActiveJobNotes('');
+    setActiveJobStatus('draft');
+    showNotice('Berhasil keluar dari akun.');
+  }, [showNotice]);
 
   const safeSheetIdx = Math.min(activeSheetIndex, Math.max(0, sheets.length - 1));
   const activeSheet = sheets[safeSheetIdx] ?? sheets[0];
@@ -162,19 +254,71 @@ export default function App() {
     [config.cameraAngle, showNotice]
   );
 
+  const handleChangeCalendarType = useCallback(
+    (nextType: CalendarType) => {
+      if (nextType === config.calendarType) return;
+      if (nextType === 'wall') {
+        setConfig((prev) => ({
+          ...prev,
+          calendarType: 'wall',
+          presetId: 'wall-a3',
+          widthCm: 32,
+          heightCm: 48,
+          frontCoverWidthCm: 32,
+          frontCoverHeightCm: 42,
+          backCoverWidthCm: 32,
+          backCoverHeightCm: 48,
+          layout: 'top-photo',
+          printSides: 'single',
+          cameraAngle: 'front',
+          coverTitle: prev.coverTitle.replace('Kalender Meja', 'Kalender Dinding'),
+        }));
+        setActiveSide('front');
+        window.setTimeout(() => {
+          viewer3dRef.current?.setCameraPreset('front');
+        }, 50);
+        showNotice('Mode Kalender Dinding (32 × 48 cm) aktif. Semua foto Anda tetap tersimpan.');
+      } else {
+        setConfig((prev) => ({
+          ...prev,
+          calendarType: 'desk',
+          presetId: 'a5-landscape',
+          widthCm: 21,
+          heightCm: 15,
+          standBaseCm: 2.2,
+          frontCoverWidthCm: 21,
+          frontCoverHeightCm: 12,
+          backCoverWidthCm: 21,
+          backCoverHeightCm: 15,
+          layout: 'split-left',
+          cameraAngle: 'left-34',
+          coverTitle: prev.coverTitle.replace('Kalender Dinding', 'Kalender Meja'),
+        }));
+        window.setTimeout(() => {
+          viewer3dRef.current?.setCameraPreset('left-34');
+        }, 50);
+        showNotice('Mode Kalender Meja (21 × 15 cm) aktif.');
+      }
+    },
+    [config.calendarType, showNotice]
+  );
+
   const handleSelectPreset = useCallback((preset: SizePreset) => {
     setConfig((prev) => ({
       ...prev,
       presetId: preset.id,
       widthCm: preset.widthCm,
       heightCm: preset.heightCm,
-      standBaseCm: preset.standBaseCm,
+      standBaseCm: preset.standBaseCm || prev.standBaseCm,
       layout: preset.recommendedLayout,
       ...(prev.customCoverSize
         ? {}
         : {
             frontCoverWidthCm: preset.widthCm,
-            frontCoverHeightCm: Math.max(6, Number((preset.heightCm - 3).toFixed(1))),
+            frontCoverHeightCm: Math.max(
+              prev.calendarType === 'wall' ? 12 : 6,
+              Number((preset.heightCm - (prev.calendarType === 'wall' ? 6 : 3)).toFixed(1))
+            ),
             backCoverWidthCm: preset.widthCm,
             backCoverHeightCm: preset.heightCm,
           }),
@@ -324,62 +468,291 @@ export default function App() {
       const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
       if (files.length === 0) return;
 
-      Promise.all(
-        files.map(
-          (file) =>
-            new Promise<{ src: string; fileName: string }>((resolve) => {
-              const reader = new FileReader();
-              reader.onload = () =>
-                resolve({
-                  src: typeof reader.result === 'string' ? reader.result : '',
-                  fileName: file.name,
-                });
-              reader.onerror = () => resolve({ src: '', fileName: file.name });
-              reader.readAsDataURL(file);
-            })
-        )
-      ).then((loaded) => {
-        const valid = loaded.filter((item) => Boolean(item.src));
+      Promise.all(files.map((file) => readImageFileWithMeta(file))).then((loaded) => {
+        const valid = loaded.filter((item): item is StagedUploadItem => item !== null);
         if (valid.length === 0) return;
-
-        setSheets((prev) => {
-          // Build flat slot sequence starting from activeSheetIndex & effectiveSide
-          const slots: Array<{ sheetIdx: number; side: SheetSide }> = [];
-          for (let i = safeSheetIdx; i < prev.length; i++) {
-            if (i === safeSheetIdx && effectiveSide === 'back' && isDouble) {
-              slots.push({ sheetIdx: i, side: 'back' });
-            } else {
-              slots.push({ sheetIdx: i, side: 'front' });
-              if (isDouble) slots.push({ sheetIdx: i, side: 'back' });
-            }
-          }
-
-          const next = prev.map((s) => ({
-            ...s,
-            front: { ...s.front, image: { ...s.front.image } },
-            back: { ...s.back, image: { ...s.back.image } },
-          }));
-
-          const count = Math.min(valid.length, slots.length);
-          for (let k = 0; k < count; k++) {
-            const { sheetIdx, side } = slots[k];
-            next[sheetIdx][side].image = {
-              ...next[sheetIdx][side].image,
-              src: valid[k].src,
-              fileName: valid[k].fileName,
-              offsetX: 0,
-              offsetY: 0,
-              zoom: 1,
-              rotation: 0,
-            };
-          }
-          return next;
-        });
-
-        showNotice(`${valid.length} file gambar berhasil dipasang berurutan ke sisi kalender.`);
+        setStagedUploads(valid);
+        setUploadPreviewOpen(true);
       });
     },
-    [effectiveSide, isDouble, safeSheetIdx, showNotice]
+    []
+  );
+
+  const handleApplyStagedUploads = useCallback(
+    (assignments: MappedUploadAssignment[]) => {
+      if (assignments.length === 0) {
+        setUploadPreviewOpen(false);
+        setStagedUploads([]);
+        return;
+      }
+
+      setSheets((prev) => {
+        const next = prev.map((s) => ({
+          ...s,
+          front: { ...s.front, image: { ...s.front.image } },
+          back: { ...s.back, image: { ...s.back.image } },
+        }));
+
+        for (const a of assignments) {
+          if (!next[a.sheetIdx]) continue;
+          next[a.sheetIdx][a.side].image = {
+            ...next[a.sheetIdx][a.side].image,
+            src: a.item.src,
+            fileName: a.item.fileName,
+            naturalWidth: a.item.naturalWidth,
+            naturalHeight: a.item.naturalHeight,
+            offsetX: 0,
+            offsetY: 0,
+            zoom: 1,
+            rotation: 0,
+          };
+        }
+        return next;
+      });
+
+      const first = assignments[0];
+      setActiveSheetIndex(first.sheetIdx);
+      setActiveSide(first.side);
+      setUploadPreviewOpen(false);
+      setStagedUploads([]);
+      showNotice(
+        `${assignments.length} file berhasil dipasang (mulai dari Hal ${first.sheetIdx + 1}${isDouble ? (first.side === 'front' ? 'A' : 'B') : ''}).`
+      );
+    },
+    [isDouble, showNotice]
+  );
+
+  const handleUploadFileToSlot = useCallback(
+    (sheetIdx: number, side: SheetSide, file: File) => {
+      void readImageFileWithMeta(file).then((parsed) => {
+        if (!parsed) return;
+        setSheets((prev) =>
+          prev.map((sheet, idx) => {
+            if (idx !== sheetIdx) return sheet;
+            const target = sheet[side];
+            return {
+              ...sheet,
+              [side]: {
+                ...target,
+                image: {
+                  ...target.image,
+                  src: parsed.src,
+                  fileName: parsed.fileName,
+                  naturalWidth: parsed.naturalWidth,
+                  naturalHeight: parsed.naturalHeight,
+                  offsetX: 0,
+                  offsetY: 0,
+                  zoom: 1,
+                  rotation: 0,
+                },
+              },
+            };
+          })
+        );
+        setActiveSheetIndex(sheetIdx);
+        setActiveSide(side);
+        if (config.previewMode === '3d' && workspaceView === 'studio') {
+          const targetAngle: CameraAngle = side === 'back' ? 'back' : config.calendarType === 'wall' ? 'front' : 'left-34';
+          setConfig((prev) => ({ ...prev, cameraAngle: targetAngle }));
+          viewer3dRef.current?.setCameraPreset(targetAngle);
+        }
+        showNotice(
+          `File "${parsed.fileName}" dipasang ke Hal ${sheetIdx + 1}${isDouble ? (side === 'front' ? 'A (Depan)' : 'B (Belakang)') : ''}.`
+        );
+      });
+    },
+    [config.calendarType, config.previewMode, isDouble, showNotice, workspaceView]
+  );
+
+  const handleSelectSheetAndSide = useCallback(
+    (sheetIdx: number, side: SheetSide) => {
+      if (sheetIdx < 0 || sheetIdx >= sheets.length) return;
+      const targetSide: SheetSide = isDouble ? side : 'front';
+      setActiveSheetIndex(sheetIdx);
+      setActiveSide(targetSide);
+      if (config.previewMode === '3d' && workspaceView === 'studio') {
+        const targetAngle: CameraAngle =
+          targetSide === 'back' ? 'back' : config.calendarType === 'wall' ? 'front' : 'left-34';
+        setConfig((prev) => ({ ...prev, cameraAngle: targetAngle }));
+        viewer3dRef.current?.setCameraPreset(targetAngle);
+      }
+    },
+    [config.calendarType, config.previewMode, isDouble, sheets.length, workspaceView]
+  );
+
+  const handleOpenSaveModal = useCallback(
+    (requestedMode?: 'create' | 'update') => {
+      if (requestedMode) {
+        setSaveModalMode(requestedMode);
+      } else if (activeJobId && activeJobStatus !== 'done') {
+        setSaveModalMode('update');
+      } else {
+        setSaveModalMode('create');
+      }
+      setSaveModalOpen(true);
+    },
+    [activeJobId, activeJobStatus]
+  );
+
+  const handleSubmitSaveJob = useCallback(
+    async (meta: { title: string; clientName: string; notes: string; status: JobStatus }) => {
+      if (!user) return;
+      setIsSavingJob(true);
+      try {
+        let thumbnailOverride: string | undefined;
+        if (workspaceView === 'studio' && config.previewMode === '3d' && viewer3dRef.current) {
+          const snap = viewer3dRef.current.capturePng();
+          if (snap) thumbnailOverride = snap;
+        }
+
+        if (saveModalMode === 'update' && activeJobId && activeJobStatus !== 'done') {
+          await updateMockupJobFull(user.uid, activeJobId, {
+            ...meta,
+            config,
+            sheets,
+            thumbnailOverride,
+          });
+          setActiveJobTitle(meta.title);
+          setActiveJobClient(meta.clientName);
+          setActiveJobNotes(meta.notes);
+          setActiveJobStatus(meta.status);
+          showNotice(`Perubahan project "${meta.title}" berhasil disimpan.`);
+        } else {
+          const newId = await createMockupJob(user.uid, {
+            ...meta,
+            config,
+            sheets,
+            thumbnailOverride,
+          });
+          setActiveJobId(newId);
+          setActiveJobTitle(meta.title);
+          setActiveJobClient(meta.clientName);
+          setActiveJobNotes(meta.notes);
+          setActiveJobStatus(meta.status === 'done' ? 'printing' : meta.status);
+          showNotice(`Project "${meta.title}" tersimpan di Job List.`);
+        }
+        setSaveModalOpen(false);
+      } finally {
+        setIsSavingJob(false);
+      }
+    },
+    [
+      activeJobId,
+      activeJobStatus,
+      config,
+      saveModalMode,
+      sheets,
+      showNotice,
+      user,
+      workspaceView,
+    ]
+  );
+
+  const handleOpenJob = useCallback(
+    async (job: MockupJobRecord) => {
+      if (!user) return;
+      setBusyJobId(job.id);
+      try {
+        const loadedSheets = await loadJobSheets(user.uid, job.id);
+        const safeSheets =
+          loadedSheets.length > 0
+            ? loadedSheets
+            : createInitialSheets(job.config.sheetCount, job.config.printSides);
+        setConfig(job.config);
+        setSheets(safeSheets);
+        setActiveSheetIndex(0);
+        setActiveSide('front');
+        setActiveJobId(job.id);
+        setActiveJobTitle(job.title);
+        setActiveJobClient(job.clientName);
+        setActiveJobNotes(job.notes);
+        setActiveJobStatus(job.status);
+        setWorkspaceView('studio');
+        window.setTimeout(() => {
+          viewer3dRef.current?.setCameraPreset(
+            job.config.cameraAngle || (job.config.calendarType === 'wall' ? 'front' : 'left-34')
+          );
+        }, 80);
+        showNotice(`Project "${job.title}" dibuka di Studio.`);
+      } finally {
+        setBusyJobId(null);
+      }
+    },
+    [showNotice, user]
+  );
+
+  const handleCreateBlankProject = useCallback(() => {
+    setConfig(INITIAL_CONFIG);
+    setSheets(createInitialSheets(INITIAL_CONFIG.sheetCount, INITIAL_CONFIG.printSides));
+    setActiveSheetIndex(0);
+    setActiveSide('front');
+    setActiveJobId(null);
+    setActiveJobTitle('');
+    setActiveJobClient('');
+    setActiveJobNotes('');
+    setActiveJobStatus('draft');
+    setWorkspaceView('studio');
+    window.setTimeout(() => {
+      viewer3dRef.current?.setCameraPreset('left-34');
+    }, 80);
+    showNotice('Memulai project mockup baru di Studio.');
+  }, [showNotice]);
+
+  const handleUpdateJobMetadata = useCallback(
+    async (
+      jobId: string,
+      patch: { title: string; clientName: string; notes: string; status: JobStatus }
+    ) => {
+      setBusyJobId(jobId);
+      try {
+        await updateMockupJobMetadata(jobId, patch);
+        if (activeJobId === jobId) {
+          setActiveJobTitle(patch.title);
+          setActiveJobClient(patch.clientName);
+          setActiveJobNotes(patch.notes);
+          setActiveJobStatus(patch.status);
+        }
+        showNotice(`Informasi project "${patch.title}" diperbarui.`);
+      } finally {
+        setBusyJobId(null);
+      }
+    },
+    [activeJobId, showNotice]
+  );
+
+  const handleDuplicateJob = useCallback(
+    async (job: MockupJobRecord) => {
+      if (!user) return;
+      setBusyJobId(job.id);
+      try {
+        await duplicateMockupJob(user.uid, job);
+        showNotice(`Salinan "${job.title}" dibuat sebagai Draft.`);
+      } finally {
+        setBusyJobId(null);
+      }
+    },
+    [showNotice, user]
+  );
+
+  const handleDeleteJob = useCallback(
+    async (job: MockupJobRecord) => {
+      if (!user) return;
+      setBusyJobId(job.id);
+      try {
+        await deleteMockupJob(user.uid, job.id);
+        if (activeJobId === job.id) {
+          setActiveJobId(null);
+          setActiveJobTitle('');
+          setActiveJobClient('');
+          setActiveJobNotes('');
+          setActiveJobStatus('draft');
+        }
+        showNotice(`Project "${job.title}" dihapus dari Job List.`);
+      } finally {
+        setBusyJobId(null);
+      }
+    },
+    [activeJobId, showNotice, user]
   );
 
   // Flip physically to another sheet with 3D double-sided curved flip animation
@@ -504,12 +877,16 @@ export default function App() {
           KalaMeja
         </button>
 
-        <nav className="flex items-center gap-6 text-[13px] font-medium overflow-x-auto">
+        <nav className="flex items-center gap-5 sm:gap-6 text-[13px] font-medium overflow-x-auto">
           {(
             [
               { id: 'studio', label: 'Studio Mockup' },
               { id: 'overview', label: 'Semua Lembar' },
               { id: 'specs', label: 'Spesifikasi Cetak' },
+              {
+                id: 'jobs',
+                label: jobs.length > 0 ? `Job List (${jobs.length})` : 'Job List',
+              },
             ] as Array<{ id: WorkspaceView; label: string }>
           ).map((nav) => {
             const active = workspaceView === nav.id;
@@ -530,7 +907,18 @@ export default function App() {
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleOpenSaveModal()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#18181B] bg-white border border-[#E2E5EC] rounded-lg hover:bg-[#F8FAFC] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">
+              {activeJobId && activeJobStatus !== 'done' ? 'Simpan Perubahan' : 'Simpan Job'}
+            </span>
+            <span className="md:hidden">Simpan</span>
+          </button>
           <button
             type="button"
             disabled={isExporting}
@@ -555,11 +943,16 @@ export default function App() {
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
               config={config}
+              sheets={sheets}
+              activeSheetIndex={safeSheetIdx}
               activePage={activePage}
               activeSheetNumber={activeSheet.sheetNumber}
               activeSheetDims={activeSheetDims}
               activeSide={effectiveSide}
+              onChangeCalendarType={handleChangeCalendarType}
               onSelectSide={handleSelectSide}
+              onSelectSheetAndSide={handleSelectSheetAndSide}
+              onUploadFileToSlot={handleUploadFileToSlot}
               onUpdateConfig={handleUpdateConfig}
               onChangeSheetCount={handleChangeSheetCount}
               onChangePrintSides={handleChangePrintSides}
@@ -686,7 +1079,16 @@ export default function App() {
               className={`relative flex-1 min-h-[430px] flex flex-col items-center justify-center overflow-hidden ${
                 !is3D ? 'p-8 sm:p-12' : ''
               } ${!is3D && backdrop.isTransparent ? 'checker-bg' : ''}`}
-              style={!is3D && !backdrop.isTransparent ? { background: backdrop.bgCss } : undefined}
+              style={
+                !is3D && !backdrop.isTransparent
+                  ? {
+                      background:
+                        config.calendarType === 'wall'
+                          ? `linear-gradient(180deg, ${backdrop.exportTopHex} 0%, ${backdrop.exportBottomHex} 100%)`
+                          : backdrop.bgCss,
+                    }
+                  : undefined
+              }
             >
               {/* Quiet unboxed metadata line */}
               <div
@@ -694,8 +1096,18 @@ export default function App() {
                   backdrop.isDark ? 'text-slate-300' : 'text-slate-600'
                 }`}
               >
+                {activeJobTitle && (
+                  <>
+                    <span className="font-bold max-w-[200px] truncate">{activeJobTitle}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                <span className="font-semibold">
+                  {config.calendarType === 'wall' ? 'Kalender Dinding' : 'Kalender Meja'}
+                </span>
+                <span aria-hidden="true">·</span>
                 <span className="font-medium">
-                  Lembar {activeSheet.sheetNumber}/{sheets.length} · {activeSheetDims.categoryLabel}{' '}
+                  Hal {activeSheet.sheetNumber}/{sheets.length} · {activeSheetDims.categoryLabel}{' '}
                   · {effectiveSide === 'front' ? 'Depan (A)' : 'Belakang (B)'}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -889,6 +1301,72 @@ export default function App() {
           />
         </main>
       )}
+
+      {workspaceView === 'jobs' && (
+        <main className="flex-1">
+          {notice && (
+            <div className="fixed bottom-5 right-5 z-40 px-4 py-2.5 rounded-lg bg-[#18181B] text-white text-xs font-medium shadow-lg">
+              {notice}
+            </div>
+          )}
+          <JobListView
+            user={user}
+            authLoading={authLoading}
+            jobs={jobs}
+            jobsLoading={jobsLoading}
+            activeJobId={activeJobId}
+            busyJobId={busyJobId}
+            onSignIn={() => void handleSignIn()}
+            onSignOut={() => void handleSignOut()}
+            onOpenJob={(job) => void handleOpenJob(job)}
+            onCreateBlankProject={handleCreateBlankProject}
+            onSaveCurrentAsNew={() => handleOpenSaveModal('create')}
+            onUpdateJobMetadata={handleUpdateJobMetadata}
+            onDuplicateJob={handleDuplicateJob}
+            onDeleteJob={handleDeleteJob}
+          />
+        </main>
+      )}
+
+      {/* Interactive Per-Page Upload Preview Modal */}
+      <UploadPreviewModal
+        isOpen={uploadPreviewOpen}
+        items={stagedUploads}
+        config={config}
+        sheets={sheets}
+        activeSheetIndex={safeSheetIdx}
+        activeSide={effectiveSide}
+        onUpdateItems={setStagedUploads}
+        onCancel={() => {
+          setUploadPreviewOpen(false);
+          setStagedUploads([]);
+        }}
+        onApply={handleApplyStagedUploads}
+      />
+
+      {/* Save / Update Job List Modal */}
+      <SaveJobModal
+        isOpen={saveModalOpen}
+        mode={saveModalMode}
+        user={user}
+        authLoading={authLoading}
+        initialTitle={
+          saveModalMode === 'update'
+            ? activeJobTitle
+            : activeJobTitle
+              ? `${activeJobTitle} (Revisi)`
+              : `${config.calendarType === 'wall' ? 'Kalender Dinding' : 'Kalender Meja'} ${config.year}`
+        }
+        initialClientName={activeJobClient}
+        initialNotes={activeJobNotes}
+        initialStatus={saveModalMode === 'update' ? activeJobStatus : 'draft'}
+        config={config}
+        sheets={sheets}
+        isSaving={isSavingJob}
+        onSignIn={() => void handleSignIn()}
+        onClose={() => setSaveModalOpen(false)}
+        onSubmit={(meta) => void handleSubmitSaveJob(meta)}
+      />
     </div>
   );
 }

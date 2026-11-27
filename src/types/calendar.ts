@@ -1,9 +1,16 @@
+export type CalendarType = 'desk' | 'wall';
+
 export type SizePresetId =
   | 'a5-landscape'
   | 'a5-portrait'
   | 'a6-mini'
   | 'square-15'
   | 'dl-slim'
+  | 'wall-a3'
+  | 'wall-38x54'
+  | 'wall-a4'
+  | 'wall-32x45'
+  | 'wall-44x64'
   | 'custom';
 
 export interface SizePreset {
@@ -32,6 +39,8 @@ export type FontStyle = 'modern' | 'editorial' | 'mono';
 
 export type BindingStyle = 'wire-o' | 'wood-block' | 'tent-fold';
 
+export type WallBindingStyle = 'spiral-hanger' | 'klep-seng' | 'mata-ayam';
+
 export type CameraAngle = 'front' | 'left-34' | 'right-34' | 'back' | 'top' | 'flat';
 
 export type ImageFilterPreset = 'none' | 'warm' | 'mono' | 'muted' | 'crisp';
@@ -40,11 +49,41 @@ export type ImageFitMode = 'cover' | 'contain';
 
 export type InspectorTab = 'ukuran' | 'gambar' | 'desain' | 'fisik';
 
-export type WorkspaceView = 'studio' | 'overview' | 'specs';
+export type WorkspaceView = 'studio' | 'overview' | 'specs' | 'jobs';
+
+export type JobStatus = 'draft' | 'review' | 'approved' | 'printing' | 'done';
+
+export interface MockupJobRecord {
+  id: string;
+  ownerId: string;
+  title: string;
+  clientName: string;
+  notes: string;
+  status: JobStatus;
+  calendarType: CalendarType;
+  sheetCount: number;
+  printSides: PrintSides;
+  dimensionsLabel: string;
+  thumbnail: string;
+  config: CalendarConfig;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface StagedUploadItem {
+  id: string;
+  src: string;
+  fileName: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  sizeBytes: number;
+}
 
 export interface ImageAdjustments {
   src: string;
   fileName?: string;
+  naturalWidth?: number;
+  naturalHeight?: number;
   fit: ImageFitMode;
   zoom: number; // 0.5 to 2.5
   offsetX: number; // -100 to 100 (%)
@@ -104,6 +143,7 @@ export interface BackdropPreset {
 }
 
 export interface CalendarConfig {
+  calendarType: CalendarType;
   designMode: DesignMode;
   previewMode: PreviewMode;
 
@@ -142,6 +182,7 @@ export interface CalendarConfig {
 
   // Physical materials
   bindingStyle: BindingStyle;
+  wallBindingStyle: WallBindingStyle;
   wireColorId: string;
   standColorId: string;
   paperThemeId: string;

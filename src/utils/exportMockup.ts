@@ -164,7 +164,16 @@ export function drawCalendarFace(
     const isTopPhoto = config.layout === 'top-photo';
     const isFullBleed = config.layout === 'full-bleed';
 
-    const topHoleClearance = config.bindingStyle === 'wire-o' ? pxPerCm * 0.85 : 0;
+    const isWall = config.calendarType === 'wall';
+    const topHoleClearance = isWall
+      ? config.wallBindingStyle === 'klep-seng'
+        ? pxPerCm * 1.45
+        : config.wallBindingStyle === 'mata-ayam'
+          ? pxPerCm * 1.75
+          : pxPerCm * 1.1
+      : config.bindingStyle === 'wire-o'
+        ? pxPerCm * 0.85
+        : 0;
     const padPx = (config.photoPaddingMm / 10) * pxPerCm;
     const photoRadius = (config.photoRadiusPx / 23.5) * pxPerCm;
 
@@ -440,8 +449,13 @@ export function drawCalendarFace(
     }
   }
 
-  // Punched Wire-O Holes (centered along shared spine wire span so differently sized covers align cleanly!)
-  if (showHoles && config.bindingStyle === 'wire-o') {
+  // Punched Wire-O Holes or Wall Eyelet Grommet
+  const isWall = config.calendarType === 'wall';
+  const needsWireHoles = isWall
+    ? config.wallBindingStyle === 'spiral-hanger'
+    : config.bindingStyle === 'wire-o';
+
+  if (showHoles && needsWireHoles) {
     const wireSpanCm = getSpineWireWidthCm(config);
     const wireCount = getWireCountForWidth(wireSpanCm);
     const wireSpanPx = Math.min(cardW, wireSpanCm * pxPerCm);
@@ -452,14 +466,49 @@ export function drawCalendarFace(
     const holeW = pxPerCm * 0.34;
     const holeH = pxPerCm * 0.24;
     const holeY = cardY + pxPerCm * 0.28;
+    const centerGapPx = isWall ? pxPerCm * 2.2 : 0;
+    const midX = cardX + cardW / 2;
+
     for (let i = 0; i < wireCount; i++) {
       const centerX =
-        wireCount === 1 ? cardX + cardW / 2 : startX + (innerSpanPx * i) / (wireCount - 1);
+        wireCount === 1 ? midX : startX + (innerSpanPx * i) / (wireCount - 1);
+      if (isWall && Math.abs(centerX - midX) < centerGapPx) continue;
       const hx = centerX - holeW / 2;
       drawRoundedRectPath(ctx, hx, holeY, holeW, holeH, holeH * 0.25);
-      ctx.fillStyle = stand.secondaryHex ?? '#111827';
+      ctx.fillStyle = isWall ? '#1F2937' : (stand.secondaryHex ?? '#111827');
       ctx.fill();
     }
+
+    // Center semi-circular hanger thumb-cut on wall spiral calendars
+    if (isWall) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(midX, cardY, pxPerCm * 1.15, 0, Math.PI, false);
+      ctx.closePath();
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (showHoles && isWall && config.wallBindingStyle === 'mata-ayam') {
+    const wire = WIRE_COLORS.find((w) => w.id === config.wireColorId) ?? WIRE_COLORS[0];
+    const cx = cardX + cardW / 2;
+    const cy = cardY + pxPerCm * 1.15;
+    const outerR = Math.max(6, pxPerCm * 0.48);
+    const innerR = outerR * 0.56;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.fillStyle = wire.hex;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, outerR * 0.14);
+    ctx.strokeStyle = wire.secondaryHex ?? '#FFFFFF';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.fillStyle = '#334155';
+    ctx.fill();
+    ctx.restore();
   }
 
   ctx.restore();
@@ -578,19 +627,151 @@ export async function exportStudioMockupPng(
   const stand = STAND_COLORS.find((s) => s.id === config.standColorId) ?? STAND_COLORS[0];
   const wire = WIRE_COLORS.find((w) => w.id === config.wireColorId) ?? WIRE_COLORS[0];
 
-  if (!backdrop.isTransparent) {
-    const wallH = Math.round(canvasH * 0.66);
-    const wallGrad = ctx.createLinearGradient(0, 0, 0, wallH);
-    wallGrad.addColorStop(0, backdrop.exportTopHex);
-    wallGrad.addColorStop(1, backdrop.exportBottomHex);
-    ctx.fillStyle = wallGrad;
-    ctx.fillRect(0, 0, canvasW, wallH);
+  const isWall = config.calendarType === 'wall';
 
-    const deskGrad = ctx.createLinearGradient(0, wallH, 0, canvasH);
-    deskGrad.addColorStop(0, backdrop.exportDeskHex);
-    deskGrad.addColorStop(1, backdrop.exportBottomHex);
-    ctx.fillStyle = deskGrad;
-    ctx.fillRect(0, wallH, canvasW, canvasH - wallH);
+  if (!backdrop.isTransparent) {
+    if (isWall) {
+      // Clean studio architectural wall lighting gradient
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, canvasH);
+      wallGrad.addColorStop(0, backdrop.exportTopHex);
+      wallGrad.addColorStop(1, backdrop.exportBottomHex);
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+    } else {
+      const wallH = Math.round(canvasH * 0.66);
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, wallH);
+      wallGrad.addColorStop(0, backdrop.exportTopHex);
+      wallGrad.addColorStop(1, backdrop.exportBottomHex);
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(0, 0, canvasW, wallH);
+
+      const deskGrad = ctx.createLinearGradient(0, wallH, 0, canvasH);
+      deskGrad.addColorStop(0, backdrop.exportDeskHex);
+      deskGrad.addColorStop(1, backdrop.exportBottomHex);
+      ctx.fillStyle = deskGrad;
+      ctx.fillRect(0, wallH, canvasW, canvasH - wallH);
+    }
+  }
+
+  const img = await loadImageCached(page.image.src);
+
+  if (isWall) {
+    const maxW = canvasW * 0.62;
+    const maxH = canvasH * 0.78;
+    const pxPerCm = Math.min(maxW / pageWcm, maxH / pageHcm);
+    const cardW = Math.round(pageWcm * pxPerCm);
+    const cardH = Math.round(pageHcm * pxPerCm);
+    const cardX = Math.round((canvasW - cardW) / 2);
+    const cardY = Math.round((canvasH - cardH) / 2 + 28);
+
+    // Soft cast shadow onto the wall behind the hanging calendar
+    ctx.save();
+    ctx.shadowColor = backdrop.isDark ? 'rgba(0,0,0,0.62)' : 'rgba(15,23,42,0.28)';
+    ctx.shadowBlur = 54;
+    ctx.shadowOffsetX = 12;
+    ctx.shadowOffsetY = 26;
+    ctx.fillStyle = '#E5E7EB';
+    ctx.fillRect(cardX + 3, cardY + 3, cardW - 6, cardH + 4);
+    ctx.restore();
+
+    drawCalendarFace(ctx, img, config, page, cardX, cardY, cardW, cardH, pxPerCm, true);
+
+    const midX = cardX + cardW / 2;
+
+    if (config.wallBindingStyle === 'spiral-hanger') {
+      const wireSpanCm = getSpineWireWidthCm(config);
+      const wireCount = getWireCountForWidth(wireSpanCm);
+      const wireSpanPx = Math.min(cardW, wireSpanCm * pxPerCm);
+      const marginPx = wireSpanPx * 0.07;
+      const innerSpanPx = wireSpanPx - marginPx * 2;
+      const startX = cardX + (cardW - wireSpanPx) / 2 + marginPx;
+      const loopW = pxPerCm * 0.42;
+      const loopH = pxPerCm * 0.96;
+      const strokeW = Math.max(4, pxPerCm * 0.11);
+      const topY = cardY - pxPerCm * 0.5;
+      const centerGapPx = pxPerCm * 2.2;
+
+      // Center metallic wire hanger arch
+      ctx.save();
+      ctx.strokeStyle = wire.hex;
+      ctx.lineWidth = Math.max(5, pxPerCm * 0.15);
+      ctx.beginPath();
+      ctx.moveTo(midX - pxPerCm * 1.8, cardY);
+      ctx.quadraticCurveTo(midX, cardY - pxPerCm * 2.6, midX + pxPerCm * 1.8, cardY);
+      ctx.stroke();
+      ctx.restore();
+
+      // Wall nail pin
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(midX, cardY - pxPerCm * 1.35, Math.max(6, pxPerCm * 0.24), 0, Math.PI * 2);
+      ctx.fillStyle = '#475569';
+      ctx.fill();
+      ctx.restore();
+
+      for (let i = 0; i < wireCount; i++) {
+        const centerX =
+          wireCount === 1 ? midX : startX + (innerSpanPx * i) / (wireCount - 1);
+        if (Math.abs(centerX - midX) < centerGapPx) continue;
+        const strands = [centerX - loopW / 2, centerX + loopW / 2 - strokeW];
+        strands.forEach((sx) => {
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0.32)';
+          ctx.shadowBlur = 6;
+          ctx.shadowOffsetX = 2;
+          ctx.shadowOffsetY = 3;
+          const grad = ctx.createLinearGradient(0, topY, 0, topY + loopH);
+          grad.addColorStop(0, wire.secondaryHex ?? wire.hex);
+          grad.addColorStop(0.45, wire.hex);
+          grad.addColorStop(0.75, wire.secondaryHex ?? wire.hex);
+          grad.addColorStop(1, wire.hex);
+          drawRoundedRectPath(ctx, sx, topY, strokeW, loopH, strokeW / 2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+          ctx.restore();
+        });
+      }
+    } else if (config.wallBindingStyle === 'klep-seng') {
+      const clampH = Math.max(24, pxPerCm * 1.25);
+      // Center hanging loop tab above the metal clamp
+      ctx.save();
+      ctx.strokeStyle = wire.hex;
+      ctx.lineWidth = Math.max(5, pxPerCm * 0.14);
+      ctx.beginPath();
+      ctx.arc(midX, cardY - clampH * 0.45, Math.max(12, pxPerCm * 0.52), Math.PI, 0, false);
+      ctx.stroke();
+      ctx.restore();
+
+      // Metallic crimped tin bar across the top edge
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.28)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 4;
+      const barGrad = ctx.createLinearGradient(0, cardY - 4, 0, cardY + clampH);
+      barGrad.addColorStop(0, wire.secondaryHex ?? wire.hex);
+      barGrad.addColorStop(0.42, wire.hex);
+      barGrad.addColorStop(0.82, wire.secondaryHex ?? wire.hex);
+      barGrad.addColorStop(1, wire.hex);
+      drawRoundedRectPath(ctx, cardX - 8, cardY - 4, cardW + 16, clampH, 5);
+      ctx.fillStyle = barGrad;
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // Mata ayam wall nail pin
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(midX, cardY + pxPerCm * 1.15, Math.max(6, pxPerCm * 0.22), 0, Math.PI * 2);
+      ctx.fillStyle = '#475569';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const slug = page.shortLabel.toLowerCase().replace(/\s+/g, '-');
+    triggerDataUrlDownload(
+      canvas.toDataURL('image/png'),
+      `kalameja-dinding-${pageWcm}x${pageHcm}cm-${slug}-${config.year}.png`
+    );
+    return;
   }
 
   const isWood = config.bindingStyle === 'wood-block';
@@ -607,8 +788,6 @@ export async function exportStudioMockupPng(
 
   const cardX = Math.round((canvasW - cardW) / 2);
   const cardY = Math.round((canvasH - totalH) / 2 + 24);
-
-  const img = await loadImageCached(page.image.src);
 
   ctx.save();
   const shadowGrad = ctx.createRadialGradient(

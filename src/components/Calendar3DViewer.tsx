@@ -133,7 +133,9 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       controls: OrbitControls;
       calendarGroup: THREE.Group;
       deskMesh: THREE.Mesh;
+      wallMesh: THREE.Mesh;
       shadowPlane: THREE.Mesh;
+      wallShadowPlane: THREE.Mesh;
       flipPivot: THREE.Group | null;
       flipFrontMesh: THREE.Mesh | null;
       flipBackMesh: THREE.Mesh | null;
@@ -153,6 +155,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       flipGeoW: number;
       flipGeoH: number;
       isWood: boolean;
+      isWall: boolean;
+      isWallSpiral: boolean;
       maxAniso: number;
       isSoftwareGl: boolean;
       camAnimActive: boolean;
@@ -180,30 +184,41 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
 
     const computeCameraTarget = (angle: CameraAngle, cfg: CalendarConfig) => {
       const { maxWidthCm, maxHeightCm } = getMaxCalendarDimensions(cfg);
+      const isWall = cfg.calendarType === 'wall';
       const W = maxWidthCm / 10;
-      const H = (maxHeightCm + (cfg.bindingStyle === 'wood-block' ? 2.3 : cfg.standBaseCm)) / 10;
-      const radius = Math.max(W, H) * 1.62 + 0.55;
-      const centerY = H * 0.48;
+      const H = isWall
+        ? maxHeightCm / 10
+        : (maxHeightCm + (cfg.bindingStyle === 'wood-block' ? 2.3 : cfg.standBaseCm)) / 10;
+      const radius = isWall ? Math.max(W * 1.35, H * 1.55) + 0.85 : Math.max(W, H) * 1.62 + 0.55;
+      const centerY = isWall ? H * 0.5 + 0.34 : H * 0.48;
       _targetControlsLook.set(0, centerY, 0);
 
       switch (angle) {
         case 'front':
-          _targetCamPos.set(0, centerY + radius * 0.14, radius * 1.05);
+          _targetCamPos.set(0, centerY + (isWall ? radius * 0.03 : radius * 0.14), radius * 1.05);
           break;
         case 'left-34':
-          _targetCamPos.set(-radius * 0.56, centerY + radius * 0.24, radius * 0.92);
+          _targetCamPos.set(
+            -radius * (isWall ? 0.44 : 0.56),
+            centerY + (isWall ? radius * 0.08 : radius * 0.24),
+            radius * 0.94
+          );
           break;
         case 'right-34':
-          _targetCamPos.set(radius * 0.56, centerY + radius * 0.24, radius * 0.92);
+          _targetCamPos.set(
+            radius * (isWall ? 0.44 : 0.56),
+            centerY + (isWall ? radius * 0.08 : radius * 0.24),
+            radius * 0.94
+          );
           break;
         case 'back':
-          _targetCamPos.set(radius * 0.36, centerY + radius * 0.2, -radius * 1.04);
+          _targetCamPos.set(radius * 0.34, centerY + (isWall ? 0.1 : radius * 0.2), -radius * 1.04);
           break;
         case 'top':
-          _targetCamPos.set(0, centerY + radius * 1.08, radius * 0.44);
+          _targetCamPos.set(0, centerY + radius * (isWall ? 0.86 : 1.08), radius * 0.56);
           break;
         default:
-          _targetCamPos.set(-radius * 0.52, centerY + radius * 0.22, radius * 0.94);
+          _targetCamPos.set(-radius * 0.5, centerY + radius * 0.2, radius * 0.94);
           break;
       }
     };
@@ -259,20 +274,20 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       controls.minPolarAngle = 0.18;
       controls.maxPolarAngle = Math.PI / 2 - 0.03;
       controls.minDistance = 1.5;
-      controls.maxDistance = 11;
+      controls.maxDistance = 19;
       controls.rotateSpeed = 0.85;
 
       // Balanced studio lighting illuminating both front and back cleanly when orbiting 360
-      const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0xd8dce5, 0.92);
+      const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0xd8dce5, 0.94);
       scene.add(hemiLight);
 
       const keyLight = new THREE.DirectionalLight(0xfff6ea, 1.48);
-      keyLight.position.set(3.4, 5.6, 4.2);
+      keyLight.position.set(3.4, 5.8, 4.8);
       keyLight.castShadow = !isSoftwareGl;
       keyLight.shadow.mapSize.set(1024, 1024);
       keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 16;
-      const d = 3.2;
+      keyLight.shadow.camera.far = 22;
+      const d = 5.5;
       keyLight.shadow.camera.left = -d;
       keyLight.shadow.camera.right = d;
       keyLight.shadow.camera.top = d;
@@ -282,10 +297,10 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       scene.add(keyLight);
 
       const backFillLight = new THREE.DirectionalLight(0xeef4ff, 0.95);
-      backFillLight.position.set(-3.2, 4.2, -4.4);
+      backFillLight.position.set(-3.2, 4.2, -4.6);
       scene.add(backFillLight);
 
-      const deskGeo = new THREE.PlaneGeometry(36, 36);
+      const deskGeo = new THREE.PlaneGeometry(42, 42);
       const deskMat = new THREE.MeshStandardMaterial({
         color: 0xdde2eb,
         roughness: 0.92,
@@ -296,6 +311,20 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       deskMesh.position.y = 0;
       deskMesh.receiveShadow = true;
       scene.add(deskMesh);
+
+      // Vertical studio wall (FrontSide only so orbiting behind 2-sided wall calendars stays unobstructed!)
+      const wallGeo = new THREE.PlaneGeometry(48, 36);
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: 0xe6eaf2,
+        roughness: 0.94,
+        metalness: 0.01,
+        side: THREE.FrontSide,
+      });
+      const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+      wallMesh.position.set(0, 6, -0.14);
+      wallMesh.receiveShadow = true;
+      wallMesh.visible = false;
+      scene.add(wallMesh);
 
       const contactShadowTex = createContactShadowTexture(false);
       const shadowGeo = new THREE.PlaneGeometry(1, 1);
@@ -309,6 +338,19 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       shadowPlane.rotation.x = -Math.PI / 2;
       shadowPlane.position.y = 0.003;
       scene.add(shadowPlane);
+
+      const wallShadowGeo = new THREE.PlaneGeometry(1, 1);
+      const wallShadowMat = new THREE.MeshBasicMaterial({
+        map: contactShadowTex,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.52,
+        side: THREE.FrontSide,
+      });
+      const wallShadowPlane = new THREE.Mesh(wallShadowGeo, wallShadowMat);
+      wallShadowPlane.position.set(0.08, 2.5, -0.125);
+      wallShadowPlane.visible = false;
+      scene.add(wallShadowPlane);
 
       const calendarGroup = new THREE.Group();
       scene.add(calendarGroup);
@@ -413,7 +455,32 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
         anim.progress = Math.min(1, anim.progress + dt / anim.duration);
         const eased = easeInOutCubic(anim.progress);
 
-        if (rt.isWood) {
+        if (rt.isWall) {
+          const startTheta = 0;
+          const endTheta = rt.isWallSpiral ? -Math.PI * 1.92 : -Math.PI * 0.94;
+          const theta =
+            anim.direction === 1
+              ? THREE.MathUtils.lerp(startTheta, endTheta, eased)
+              : THREE.MathUtils.lerp(endTheta, startTheta, eased);
+
+          rt.flipPivot.rotation.x = theta;
+          const curlAmp = Math.sin(anim.progress * Math.PI) * rt.sheetH * 0.13;
+          if (rt.flipFrontBasePos) {
+            deformSheetMesh(rt.flipFrontMesh, rt.flipFrontBasePos, rt.sheetH, curlAmp);
+          }
+          if (rt.flipBackMesh && rt.flipBackBasePos) {
+            deformSheetMesh(rt.flipBackMesh, rt.flipBackBasePos, rt.sheetH, curlAmp);
+          }
+          if (!rt.isWallSpiral) {
+            const fade = anim.direction === 1
+              ? 1 - Math.max(0, (eased - 0.65) / 0.35)
+              : Math.min(1, eased / 0.35);
+            rt.flipFrontMat.transparent = true;
+            rt.flipFrontMat.opacity = fade;
+            rt.flipBackMat.transparent = true;
+            rt.flipBackMat.opacity = fade;
+          }
+        } else if (rt.isWood) {
           const lift = Math.sin(eased * Math.PI) * (rt.sheetH * 0.42);
           const zShift = anim.direction === 1 ? eased * 0.28 : (1 - eased) * 0.28;
           rt.flipPivot.position.y = lift;
@@ -449,6 +516,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
           );
           rt.flipFrontMat.transparent = false;
           rt.flipFrontMat.opacity = 1;
+          rt.flipBackMat.transparent = false;
+          rt.flipBackMat.opacity = 1;
 
           if (anim.onCompleteFrontTex) {
             if (rt.textures.front && rt.textures.front !== anim.onCompleteFrontTex) {
@@ -579,7 +648,9 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
         controls,
         calendarGroup,
         deskMesh,
+        wallMesh,
         shadowPlane,
+        wallShadowPlane,
         flipPivot: null,
         flipFrontMesh: null,
         flipBackMesh: null,
@@ -599,6 +670,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
         flipGeoW: 2.1,
         flipGeoH: 1.5,
         isWood: false,
+        isWall: false,
+        isWallSpiral: true,
         maxAniso: renderer.capabilities.getMaxAnisotropy(),
         isSoftwareGl,
         camAnimActive: false,
@@ -659,8 +732,12 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
         }
         deskGeo.dispose();
         deskMat.dispose();
+        wallGeo.dispose();
+        wallMat.dispose();
         shadowGeo.dispose();
         shadowMat.dispose();
+        wallShadowGeo.dispose();
+        wallShadowMat.dispose();
         envTex.dispose();
         renderer.dispose();
         if (renderer.domElement.parentNode === container) {
@@ -692,9 +769,10 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       const backW = backDisplayDims.widthCm / 10;
       const backH = backDisplayDims.heightCm / 10;
 
-      const isWood = config.bindingStyle === 'wood-block';
+      const isWall = config.calendarType === 'wall';
+      const isWood = !isWall && config.bindingStyle === 'wood-block';
       const standLip = isWood ? 0.23 : config.standBaseCm / 10;
-      const tilt = isWood ? 0.11 : 0.27;
+      const tilt = isWall ? 0 : isWood ? 0.11 : 0.27;
       const boardThick = 0.028;
 
       const totalSheets = Math.max(1, config.sheetCount);
@@ -718,13 +796,203 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       rt.flipGeoW = Math.max(0.1, frontW - 0.012);
       rt.flipGeoH = Math.max(0.1, frontH);
       rt.isWood = isWood;
+      rt.isWall = isWall;
+      rt.isWallSpiral = isWall && config.wallBindingStyle === 'spiral-hanger';
 
       const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
         rt.disposables.push(g);
         return g;
       };
 
-      if (isWood) {
+      if (isWall) {
+        const topY = standMaxH + 0.34;
+        const wallStackThick = Math.min(0.072, 0.01 + totalSheets * 0.0036);
+
+        // 1. Hanging Paper Stack (top-aligned at topY against the studio wall)
+        const wallSheetPivot = new THREE.Group();
+        wallSheetPivot.position.set(0, topY, 0);
+        rt.calendarGroup.add(wallSheetPivot);
+
+        if (hasDistinctFront || hasDistinctBack) {
+          const underGeo = trackGeo(
+            new THREE.BoxGeometry(innerW, innerH, Math.max(0.008, wallStackThick - 0.008))
+          );
+          const underMesh = new THREE.Mesh(underGeo, rt.paperEdgeMat);
+          underMesh.position.set(0, -innerH / 2, 0);
+          underMesh.castShadow = true;
+          underMesh.receiveShadow = true;
+          wallSheetPivot.add(underMesh);
+
+          const frontPlateGeo = trackGeo(new THREE.BoxGeometry(frontW, frontH, 0.007));
+          const frontPlate = new THREE.Mesh(frontPlateGeo, [
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.frontMat,
+            rt.paperEdgeMat,
+          ]);
+          frontPlate.position.set(0, -frontH / 2, wallStackThick / 2 + 0.003);
+          frontPlate.castShadow = true;
+          frontPlate.receiveShadow = true;
+          wallSheetPivot.add(frontPlate);
+
+          const backPlateGeo = trackGeo(new THREE.BoxGeometry(backW, backH, 0.007));
+          const backPlate = new THREE.Mesh(backPlateGeo, [
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.backMat,
+          ]);
+          backPlate.position.set(0, -backH / 2, -(wallStackThick / 2 + 0.003));
+          backPlate.castShadow = true;
+          backPlate.receiveShadow = true;
+          wallSheetPivot.add(backPlate);
+        } else {
+          const stackGeo = trackGeo(new THREE.BoxGeometry(frontW, frontH, wallStackThick));
+          const stackMesh = new THREE.Mesh(stackGeo, [
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.paperEdgeMat,
+            rt.frontMat,
+            rt.backMat,
+          ]);
+          stackMesh.position.set(0, -frontH / 2, 0);
+          stackMesh.castShadow = true;
+          stackMesh.receiveShadow = true;
+          wallSheetPivot.add(stackMesh);
+        }
+
+        // 2. Wall Mounting Hardware (Spiral + Wire Hanger, Klep Seng, or Mata Ayam)
+        const nailPinGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.022, 0.18, 16));
+        nailPinGeo.rotateX(Math.PI / 2);
+        const nailHeadGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.052, 0.022, 18));
+        nailHeadGeo.rotateX(Math.PI / 2);
+
+        if (config.wallBindingStyle === 'spiral-hanger') {
+          const spineWireWcm = getSpineWireWidthCm(config);
+          const spineWireW = spineWireWcm / 10;
+          const wireCount = getWireCountForWidth(spineWireWcm);
+          const ringRadius = 0.072 + totalSheets * 0.0018;
+          const tubeRadius = 0.013;
+          const torusGeo = trackGeo(new THREE.TorusGeometry(ringRadius, tubeRadius, 12, 26));
+          torusGeo.rotateY(Math.PI / 2);
+
+          const margin = spineWireW * 0.07;
+          const span = spineWireW - margin * 2;
+          const pairOffset = 0.02;
+          const centerGap = 0.23;
+
+          for (let i = 0; i < wireCount; i++) {
+            const cx =
+              wireCount === 1 ? 0 : -spineWireW / 2 + margin + (span * i) / (wireCount - 1);
+            if (Math.abs(cx) < centerGap) continue;
+            [-pairOffset, pairOffset].forEach((dx) => {
+              const loop = new THREE.Mesh(torusGeo, rt.wireMat);
+              loop.position.set(cx + dx, topY + ringRadius * 0.22, 0);
+              loop.castShadow = true;
+              rt.calendarGroup.add(loop);
+            });
+          }
+
+          // Center metallic wire U-hanger hook arching above spine
+          const hookGeo = trackGeo(new THREE.TorusGeometry(0.19, 0.018, 12, 24, Math.PI));
+          const hookMesh = new THREE.Mesh(hookGeo, rt.wireMat);
+          hookMesh.position.set(0, topY + 0.01, -0.01);
+          hookMesh.castShadow = true;
+          rt.calendarGroup.add(hookMesh);
+
+          // Wall nail supporting the hanger hook
+          const nailPin = new THREE.Mesh(nailPinGeo, rt.standSideMat);
+          nailPin.position.set(0, topY + 0.16, -0.05);
+          rt.calendarGroup.add(nailPin);
+          const nailHead = new THREE.Mesh(nailHeadGeo, rt.standSideMat);
+          nailHead.position.set(0, topY + 0.16, 0.035);
+          rt.calendarGroup.add(nailHead);
+        } else if (config.wallBindingStyle === 'klep-seng') {
+          const clampH = 0.145;
+          const clampDepth = wallStackThick + 0.055;
+          const clampW = standW + 0.04;
+          const clampGeo = trackGeo(new THREE.BoxGeometry(clampW, clampH, clampDepth));
+          const clampMesh = new THREE.Mesh(clampGeo, rt.wireMat);
+          clampMesh.position.set(0, topY - clampH * 0.36, 0);
+          clampMesh.castShadow = true;
+          clampMesh.receiveShadow = true;
+          rt.calendarGroup.add(clampMesh);
+
+          // Center stamped hanging tab + eyelet loop
+          const tabRingGeo = trackGeo(new THREE.TorusGeometry(0.085, 0.018, 12, 22, Math.PI));
+          const tabRing = new THREE.Mesh(tabRingGeo, rt.wireMat);
+          tabRing.position.set(0, topY + clampH * 0.12, -0.005);
+          tabRing.castShadow = true;
+          rt.calendarGroup.add(tabRing);
+
+          const nailPin = new THREE.Mesh(nailPinGeo, rt.standSideMat);
+          nailPin.position.set(0, topY + clampH * 0.48, -0.05);
+          rt.calendarGroup.add(nailPin);
+          const nailHead = new THREE.Mesh(nailHeadGeo, rt.standSideMat);
+          nailHead.position.set(0, topY + clampH * 0.48, 0.035);
+          rt.calendarGroup.add(nailHead);
+        } else {
+          // Mata Ayam (metallic grommet ring on front & back + wall nail)
+          const grommetGeo = trackGeo(new THREE.TorusGeometry(0.058, 0.016, 12, 24));
+          const grommetFront = new THREE.Mesh(grommetGeo, rt.wireMat);
+          grommetFront.position.set(0, topY - 0.12, wallStackThick / 2 + 0.008);
+          rt.calendarGroup.add(grommetFront);
+
+          const grommetBack = new THREE.Mesh(grommetGeo, rt.wireMat);
+          grommetBack.position.set(0, topY - 0.12, -(wallStackThick / 2 + 0.008));
+          rt.calendarGroup.add(grommetBack);
+
+          const nailPin = new THREE.Mesh(nailPinGeo, rt.standSideMat);
+          nailPin.position.set(0, topY - 0.12, -0.04);
+          rt.calendarGroup.add(nailPin);
+          const nailHead = new THREE.Mesh(nailHeadGeo, rt.standSideMat);
+          nailHead.position.set(0, topY - 0.12, wallStackThick / 2 + 0.045);
+          rt.calendarGroup.add(nailHead);
+        }
+
+        // 3. Curved Flipping Sheet for Wall Calendar
+        const flipPivot = new THREE.Group();
+        flipPivot.position.set(0, topY, 0);
+        flipPivot.userData.baseY = topY;
+        flipPivot.userData.baseZ = 0;
+        flipPivot.visible = false;
+        rt.calendarGroup.add(flipPivot);
+
+        const zFlipOffset = wallStackThick / 2 + 0.016;
+        const flipFrontGeo = trackGeo(new THREE.PlaneGeometry(rt.flipGeoW, rt.flipGeoH, 1, 22));
+        flipFrontGeo.translate(0, -rt.flipGeoH / 2, zFlipOffset);
+        const flipFrontBase = new Float32Array(
+          (flipFrontGeo.attributes.position as THREE.BufferAttribute).array
+        );
+
+        const flipBackGeo = trackGeo(new THREE.PlaneGeometry(rt.flipGeoW, rt.flipGeoH, 1, 22));
+        flipBackGeo.rotateY(Math.PI);
+        flipBackGeo.translate(0, -rt.flipGeoH / 2, zFlipOffset - 0.003);
+        const flipBackBase = new Float32Array(
+          (flipBackGeo.attributes.position as THREE.BufferAttribute).array
+        );
+
+        const flipFrontMesh = new THREE.Mesh(flipFrontGeo, rt.flipFrontMat);
+        flipFrontMesh.castShadow = true;
+        const flipBackMesh = new THREE.Mesh(flipBackGeo, rt.flipBackMat);
+        flipPivot.add(flipFrontMesh);
+        flipPivot.add(flipBackMesh);
+
+        rt.flipPivot = flipPivot;
+        rt.flipFrontMesh = flipFrontMesh;
+        rt.flipBackMesh = flipBackMesh;
+        rt.flipFrontBasePos = flipFrontBase;
+        rt.flipBackBasePos = flipBackBase;
+
+        // Position soft wall contact shadow behind the hanging calendar
+        rt.wallShadowPlane.position.set(0.12, standMaxH * 0.5 + 0.24, -0.125);
+        rt.wallShadowPlane.scale.set(standW * 1.48, standMaxH * 1.38, 1);
+      } else if (isWood) {
         const blockW = standW + 0.16;
         const blockH = 0.25;
         const blockD = 0.44;
@@ -1040,10 +1308,12 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
 
       rt.requestRender();
     }, [
+      config.calendarType,
       config.widthCm,
       config.heightCm,
       config.standBaseCm,
       config.bindingStyle,
+      config.wallBindingStyle,
       config.sheetCount,
       config.customCoverSize,
       config.frontCoverWidthCm,
@@ -1057,7 +1327,7 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       activeSheetIndex,
     ]);
 
-    // Update Backdrop, Desk Color, Fog, and Material Colors
+    // Update Backdrop, Desk/Wall Surface, Fog, and Material Colors
     useEffect(() => {
       const rt = runtimeRef.current;
       if (!rt) return;
@@ -1067,17 +1337,25 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       const stand = STAND_COLORS.find((s) => s.id === config.standColorId) ?? STAND_COLORS[0];
       const wire = WIRE_COLORS.find((w) => w.id === config.wireColorId) ?? WIRE_COLORS[0];
       const paper = PAPER_THEMES.find((p) => p.id === config.paperThemeId) ?? PAPER_THEMES[0];
+      const isWall = config.calendarType === 'wall';
 
       if (backdrop.isTransparent) {
         rt.scene.background = null;
         rt.scene.fog = null;
         rt.deskMesh.visible = false;
+        rt.wallMesh.visible = false;
+        rt.shadowPlane.visible = !isWall;
+        rt.wallShadowPlane.visible = isWall;
       } else {
         const bgCol = new THREE.Color(backdrop.exportTopHex);
         rt.scene.background = bgCol;
-        rt.scene.fog = new THREE.Fog(bgCol, 9, 24);
-        rt.deskMesh.visible = true;
+        rt.scene.fog = new THREE.Fog(bgCol, 12, 32);
+        rt.deskMesh.visible = !isWall;
+        rt.wallMesh.visible = isWall;
+        rt.shadowPlane.visible = !isWall;
+        rt.wallShadowPlane.visible = isWall;
         (rt.deskMesh.material as THREE.MeshStandardMaterial).color.set(backdrop.exportDeskHex);
+        (rt.wallMesh.material as THREE.MeshStandardMaterial).color.set(backdrop.exportBottomHex);
       }
 
       const nextShadowTex = createContactShadowTexture(Boolean(backdrop.isDark));
@@ -1086,8 +1364,11 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       const sm = rt.shadowPlane.material as THREE.MeshBasicMaterial;
       sm.map = nextShadowTex;
       sm.needsUpdate = true;
+      const wsm = rt.wallShadowPlane.material as THREE.MeshBasicMaterial;
+      wsm.map = nextShadowTex;
+      wsm.needsUpdate = true;
 
-      rt.standSideMat.color.set(stand.secondaryHex ?? stand.hex);
+      rt.standSideMat.color.set(isWall ? '#475569' : (stand.secondaryHex ?? stand.hex));
       const standCanvas = renderStandFrontCanvas(config);
       const standTex = new THREE.CanvasTexture(standCanvas);
       standTex.colorSpace = THREE.SRGBColorSpace;
@@ -1107,6 +1388,7 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
 
       rt.requestRender();
     }, [
+      config.calendarType,
       config.backdropId,
       config.standColorId,
       config.wireColorId,
@@ -1130,7 +1412,10 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       if (!rt) return;
 
       let cancelled = false;
-      const showHoles = config.bindingStyle === 'wire-o';
+      const showHoles =
+        config.calendarType === 'wall'
+          ? config.wallBindingStyle === 'spiral-hanger' || config.wallBindingStyle === 'mata-ayam'
+          : config.bindingStyle === 'wire-o';
       const paper = PAPER_THEMES.find((p) => p.id === config.paperThemeId) ?? PAPER_THEMES[0];
 
       const frontPromise = renderPageTextureCanvas(
@@ -1213,7 +1498,10 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
           if (!rt || !rt.flipPivot) return;
 
           const cfg = configRef.current;
-          const showHoles = cfg.bindingStyle === 'wire-o';
+          const showHoles =
+            cfg.calendarType === 'wall'
+              ? cfg.wallBindingStyle === 'spiral-hanger' || cfg.wallBindingStyle === 'mata-ayam'
+              : cfg.bindingStyle === 'wire-o';
           const paper = PAPER_THEMES.find((p) => p.id === cfg.paperThemeId) ?? PAPER_THEMES[0];
 
           const frontP = renderPageTextureCanvas(cfg, sheetFront, 1024, showHoles, flipDims);

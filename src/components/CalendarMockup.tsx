@@ -77,14 +77,14 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
     [config.backdropId]
   );
 
+  const isWall = config.calendarType === 'wall';
   const pageWidthCm = overrideWidthCm ?? config.widthCm;
   const pageHeightCm = overrideHeightCm ?? config.heightCm;
 
   // Compute physical-proportional px dimensions
-  // Baseline scale ~24px per cm, clamped to fit stage smoothly while preserving real cm proportionality
-  const basePxPerCm = compact ? 11.5 : 23.5;
+  const basePxPerCm = compact ? (isWall ? 5.2 : 11.5) : isWall ? 10.5 : 23.5;
   const totalPhysicalH =
-    config.cameraAngle === 'flat'
+    isWall || config.cameraAngle === 'flat'
       ? pageHeightCm
       : pageHeightCm + (config.bindingStyle === 'wood-block' ? 2.4 : config.standBaseCm);
 
@@ -96,7 +96,7 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
   const cardW = Math.round(pageWidthCm * pxPerCm);
   const cardH = Math.round(pageHeightCm * pxPerCm);
   const standLipH =
-    config.cameraAngle === 'flat' || compact
+    isWall || config.cameraAngle === 'flat' || compact
       ? 0
       : config.bindingStyle === 'wood-block'
         ? Math.round(2.3 * pxPerCm)
@@ -105,8 +105,12 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
   const isFlat = config.cameraAngle === 'flat' || compact;
   const isLeft34 = !isFlat && config.cameraAngle === 'left-34';
   const isRight34 = !isFlat && config.cameraAngle === 'right-34';
-  const showWire = config.bindingStyle === 'wire-o' && !isFlat;
-  const showWoodBlock = config.bindingStyle === 'wood-block' && !isFlat;
+  const showWire = isWall
+    ? config.wallBindingStyle === 'spiral-hanger' && !isFlat
+    : config.bindingStyle === 'wire-o' && !isFlat;
+  const showKlepSeng = isWall && config.wallBindingStyle === 'klep-seng' && !isFlat;
+  const showMataAyam = isWall && config.wallBindingStyle === 'mata-ayam' && !compact;
+  const showWoodBlock = !isWall && config.bindingStyle === 'wood-block' && !isFlat;
   const wireCount = getWireCountForWidth(pageWidthCm);
 
   // Font family mapping
@@ -176,8 +180,16 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
   const isTopPhoto = config.layout === 'top-photo';
   const isFullBleed = config.layout === 'full-bleed';
 
-  // Top breathing space for punched wire holes
-  const topHoleClearance = config.bindingStyle === 'wire-o' ? Math.max(8, Math.round(pxPerCm * 0.85)) : 0;
+  // Top breathing space for punched wire holes or wall hardware
+  const topHoleClearance = isWall
+    ? config.wallBindingStyle === 'klep-seng'
+      ? Math.max(10, Math.round(pxPerCm * 1.45))
+      : config.wallBindingStyle === 'mata-ayam'
+        ? Math.max(12, Math.round(pxPerCm * 1.75))
+        : Math.max(8, Math.round(pxPerCm * 1.1))
+    : config.bindingStyle === 'wire-o'
+      ? Math.max(8, Math.round(pxPerCm * 0.85))
+      : 0;
   const photoPadPx = Math.round((config.photoPaddingMm / 10) * pxPerCm);
 
   // Adaptive typography scale based on calendar panel size
@@ -599,23 +611,29 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
     );
   };
 
-  // Wire-O metallic loops positioned along top edge
+  // Wire-O metallic loops positioned along top edge (leaves center hanger gap for wall spiral)
   const wireLoops = useMemo(() => {
-    if (!showWire) return [];
+    const needsLoops = isWall
+      ? config.wallBindingStyle === 'spiral-hanger'
+      : config.bindingStyle === 'wire-o';
+    if (!needsLoops) return [];
     const arr: number[] = [];
     const marginPct = 7;
     const span = 100 - marginPct * 2;
     for (let i = 0; i < wireCount; i++) {
       const pct = wireCount === 1 ? 50 : marginPct + (span * i) / (wireCount - 1);
+      if (isWall && Math.abs(pct - 50) < 8.5) continue;
       arr.push(pct);
     }
     return arr;
-  }, [showWire, wireCount]);
+  }, [config.bindingStyle, config.wallBindingStyle, isWall, wireCount]);
 
-  // Punched holes inside paper top edge (visible even in flat mode if wire-o is selected)
-  const showHoles = config.bindingStyle === 'wire-o' && !compact;
+  // Punched holes inside paper top edge
+  const showHoles = isWall
+    ? config.wallBindingStyle === 'spiral-hanger' && !compact
+    : config.bindingStyle === 'wire-o' && !compact;
 
-  const sideDepthPx = isLeft34 || isRight34 ? Math.max(18, Math.round(pxPerCm * 1.45)) : 0;
+  const sideDepthPx = !isWall && (isLeft34 || isRight34) ? Math.max(18, Math.round(pxPerCm * 1.45)) : 0;
 
   return (
     <div className="relative inline-flex items-center justify-center select-none">
@@ -671,8 +689,8 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
           transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), width 160ms ease-out, height 160ms ease-out',
         }}
       >
-        {/* Ground Contact & Ambient Desk Cast Shadow */}
-        {!isFlat && (
+        {/* Ground Contact & Ambient Desk Cast Shadow (Desk Calendar only) */}
+        {!isFlat && !isWall && (
           <>
             <div
               className="pointer-events-none absolute -bottom-3 rounded-[50%]"
@@ -701,8 +719,8 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
           </>
         )}
 
-        {/* 3D Triangular A-Frame Easel Back Leg (visible in 3/4 angles) */}
-        {(isLeft34 || isRight34) && !showWoodBlock && (
+        {/* 3D Triangular A-Frame Easel Back Leg (visible in 3/4 angles for Desk Calendar) */}
+        {(isLeft34 || isRight34) && !showWoodBlock && !isWall && (
           <div
             className="pointer-events-none absolute top-0 bottom-0"
             style={{
@@ -717,8 +735,8 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
           />
         )}
 
-        {/* Hardboard Tent Stand Body (Extends behind & below calendar card) */}
-        {!isFlat && !showWoodBlock && (
+        {/* Hardboard Tent Stand Body (Desk Calendar only) */}
+        {!isFlat && !showWoodBlock && !isWall && (
           <div
             className="absolute inset-x-0 top-0 bottom-0 rounded-[3px] overflow-hidden"
             style={{
@@ -753,8 +771,8 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
           </div>
         )}
 
-        {/* Wood Block Stand Base (when bindingStyle === 'wood-block') */}
-        {showWoodBlock && (
+        {/* Wood Block Stand Base (Desk Calendar only) */}
+        {showWoodBlock && !isWall && (
           <div
             className="absolute inset-x-[-4px] bottom-0 rounded-[4px] overflow-hidden"
             style={{
@@ -812,13 +830,15 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
             width: cardW,
             height: cardH,
             backgroundColor: paper.surface,
-            borderRadius: isFlat ? '2px' : '2px 2px 2px 2px',
+            borderRadius: '2px',
             boxShadow: isFlat
               ? '0 1px 3px rgba(15,23,42,0.1), 0 0 0 1px rgba(15,23,42,0.08)'
-              : '0 3px 10px -2px rgba(15,23,42,0.24), inset 0 1px 0 rgba(255,255,255,0.45)',
+              : isWall
+                ? '0 20px 38px -10px rgba(15,23,42,0.34), 0 4px 10px -2px rgba(15,23,42,0.16)'
+                : '0 3px 10px -2px rgba(15,23,42,0.24), inset 0 1px 0 rgba(255,255,255,0.45)',
           }}
         >
-          {/* Punched Paper Holes for Wire-O */}
+          {/* Punched Paper Holes for Wire-O / Wall Spiral */}
           {showHoles && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-20">
               {wireLoops.map((pct, i) => (
@@ -831,11 +851,45 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
                     width: Math.max(5, Math.round(pxPerCm * 0.34)),
                     height: Math.max(4, Math.round(pxPerCm * 0.24)),
                     transform: 'translateX(-50%)',
-                    backgroundColor: isFlat ? '#D1D5DB' : stand.secondaryHex ?? '#111827',
+                    backgroundColor: isFlat ? '#D1D5DB' : isWall ? '#1F2937' : stand.secondaryHex ?? '#111827',
                     boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.55)',
                   }}
                 />
               ))}
+              {isWall && (
+                <div
+                  className="absolute left-1/2 -translate-x-1/2 top-0 rounded-b-full"
+                  style={{
+                    width: Math.max(16, Math.round(pxPerCm * 2.1)),
+                    height: Math.max(8, Math.round(pxPerCm * 1.05)),
+                    backgroundColor: backdrop.isDark ? '#1E222B' : '#CBD5E1',
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Mata Ayam Metallic Grommet Eyelet */}
+          {showMataAyam && (
+            <div
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-20 rounded-full flex items-center justify-center"
+              style={{
+                top: Math.max(6, Math.round(pxPerCm * 0.72)),
+                width: Math.max(10, Math.round(pxPerCm * 0.96)),
+                height: Math.max(10, Math.round(pxPerCm * 0.96)),
+                background: `radial-gradient(circle at 35% 35%, ${wire.secondaryHex ?? wire.hex}, ${wire.hex})`,
+                boxShadow: '0 1px 3px rgba(0,0,0,0.35)',
+              }}
+            >
+              <div
+                className="rounded-full"
+                style={{
+                  width: '54%',
+                  height: '54%',
+                  backgroundColor: '#475569',
+                  boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.6)',
+                }}
+              />
             </div>
           )}
 
@@ -857,7 +911,7 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
           )}
         </div>
 
-        {/* Twin-Loop Metallic Wire-O Rings arching over the top edge */}
+        {/* Twin-Loop Metallic Wire-O Rings + Wall Wire Hanger Arch */}
         {showWire && (
           <div
             className="pointer-events-none absolute inset-x-0 z-30"
@@ -866,6 +920,27 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
               height: Math.max(16, Math.round(pxPerCm * 0.96)),
             }}
           >
+            {isWall && (
+              <div
+                className="absolute left-1/2 -translate-x-1/2 rounded-t-full border-b-0"
+                style={{
+                  top: -Math.max(12, Math.round(pxPerCm * 1.15)),
+                  width: Math.max(24, Math.round(pxPerCm * 3.1)),
+                  height: Math.max(16, Math.round(pxPerCm * 1.65)),
+                  borderWidth: Math.max(2.5, Math.round(pxPerCm * 0.16)),
+                  borderStyle: 'solid',
+                  borderColor: wire.hex,
+                }}
+              >
+                <div
+                  className="absolute left-1/2 -translate-x-1/2 top-0.5 rounded-full bg-slate-600 shadow-xs"
+                  style={{
+                    width: Math.max(6, Math.round(pxPerCm * 0.44)),
+                    height: Math.max(6, Math.round(pxPerCm * 0.44)),
+                  }}
+                />
+              </div>
+            )}
             {wireLoops.map((pct, i) => {
               const loopW = Math.max(7, Math.round(pxPerCm * 0.42));
               const wireStroke = Math.max(2, Math.round(pxPerCm * 0.11));
@@ -893,6 +968,32 @@ export const CalendarMockup: React.FC<CalendarMockupProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Klep Seng / Klem Kaleng Metallic Top Clamp Bar */}
+        {showKlepSeng && (
+          <div className="pointer-events-none absolute inset-x-[-3px] top-[-2px] z-30">
+            {/* Hanging loop tab */}
+            <div
+              className="mx-auto rounded-t-full border-b-0"
+              style={{
+                width: Math.max(14, Math.round(pxPerCm * 1.4)),
+                height: Math.max(9, Math.round(pxPerCm * 0.85)),
+                marginBottom: -2,
+                borderWidth: Math.max(2.5, Math.round(pxPerCm * 0.16)),
+                borderStyle: 'solid',
+                borderColor: wire.hex,
+              }}
+            />
+            <div
+              className="w-full rounded-[3px]"
+              style={{
+                height: Math.max(10, Math.round(pxPerCm * 1.25)),
+                background: `linear-gradient(180deg, ${wire.secondaryHex ?? wire.hex} 0%, ${wire.hex} 42%, ${wire.secondaryHex ?? wire.hex} 82%, ${wire.hex} 100%)`,
+                boxShadow: '0 3px 8px rgba(0,0,0,0.28), inset 0 1px 0 rgba(255,255,255,0.35)',
+              }}
+            />
           </div>
         )}
       </div>

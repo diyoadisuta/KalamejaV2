@@ -32,7 +32,8 @@ export const OverviewGrid: React.FC<OverviewGridProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#E4E6EB]">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[#18181B]">
-            Semua Lembar Kalender ({sheets.length} Lembar)
+            Semua Lembar Kalender {config.calendarType === 'wall' ? 'Dinding' : 'Meja'} (
+            {sheets.length} Lembar)
           </h1>
           <p className="text-sm text-[#64748B] mt-1">
             {isDouble ? '2 Sisi (Bolak-Balik)' : '1 Sisi (Depan Saja)'} ·{' '}

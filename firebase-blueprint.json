@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "MockupJob": {
+      "title": "MockupJob",
+      "description": "A saved calendar mockup project (desk or wall) with configuration, client metadata, workflow status, and compact preview thumbnail.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching the Firestore jobId path variable."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the project owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable project title for the job list."
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Optional client or company name."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600,
+          "description": "Production notes, quantity, or deadline reminders."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "review", "approved", "printing", "done"],
+          "description": "Workflow stage of the mockup job. 'done' is a terminal locked state."
+        },
+        "calendarType": {
+          "type": "string",
+          "enum": ["desk", "wall"],
+          "description": "Calendar physical format (desk or wall)."
+        },
+        "sheetCount": {
+          "type": "integer",
+          "description": "Number of physical sheets in the calendar (1 to 16)."
+        },
+        "printSides": {
+          "type": "string",
+          "enum": ["single", "double"],
+          "description": "1-sided or 2-sided duplex printing."
+        },
+        "dimensionsLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Formatted physical size summary in cm."
+        },
+        "thumbnail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180000,
+          "description": "Compact compressed JPEG data URL or static sample image path for job card preview."
+        },
+        "config": {
+          "type": "object",
+          "description": "Full CalendarConfig map capturing physical dimensions, layout, typography, binding, and backdrop."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the job was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the job was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "clientName",
+        "notes",
+        "status",
+        "calendarType",
+        "sheetCount",
+        "printSides",
+        "dimensionsLabel",
+        "thumbnail",
+        "config",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MockupJobSheet": {
+      "title": "MockupJobSheet",
+      "description": "A single physical sheet belonging to a MockupJob, storing front and back face layouts and compressed artwork images.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching the Firestore sheetDocId path variable."
+        },
+        "jobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent MockupJob ID (immutable)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the parent job owner (immutable)."
+        },
+        "sheetNumber": {
+          "type": "integer",
+          "description": "1-indexed sheet position within the calendar (1 to 16)."
+        },
+        "front": {
+          "type": "object",
+          "description": "Front side (A) PageConfig map including compressed image data URL and adjustments."
+        },
+        "back": {
+          "type": "object",
+          "description": "Back side (B) PageConfig map including compressed image data URL and adjustments."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the sheet document was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the sheet document was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "jobId",
+        "ownerId",
+        "sheetNumber",
+        "front",
+        "back",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/jobs/{jobId}": {
+      "schema": {
+        "$ref": "#/entities/MockupJob"
+      },
+      "description": "Stores user-owned calendar mockup job projects."
+    },
+    "/jobs/{jobId}/sheets/{sheetDocId}": {
+      "schema": {
+        "$ref": "#/entities/MockupJobSheet"
+      },
+      "description": "Stores per-sheet artwork and layout faces for a parent MockupJob to keep each Firestore document safely under the 1MB limit."
+    }
+  }
+}

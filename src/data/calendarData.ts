@@ -81,11 +81,66 @@ export const SIZE_PRESETS: SizePreset[] = [
   },
 ];
 
+export const WALL_SIZE_PRESETS: SizePreset[] = [
+  {
+    id: 'wall-a3',
+    label: 'A3+ Standar',
+    shortDesc: '32 × 48 cm',
+    widthCm: 32,
+    heightCm: 48,
+    standBaseCm: 0,
+    recommendedLayout: 'top-photo',
+  },
+  {
+    id: 'wall-38x54',
+    label: 'Besar 38×54',
+    shortDesc: '38 × 54 cm',
+    widthCm: 38,
+    heightCm: 54,
+    standBaseCm: 0,
+    recommendedLayout: 'top-photo',
+  },
+  {
+    id: 'wall-a4',
+    label: 'A4 Ringkas',
+    shortDesc: '21 × 30 cm',
+    widthCm: 21,
+    heightCm: 30,
+    standBaseCm: 0,
+    recommendedLayout: 'top-photo',
+  },
+  {
+    id: 'wall-32x45',
+    label: 'Poster 32×45',
+    shortDesc: '32 × 45 cm',
+    widthCm: 32,
+    heightCm: 45,
+    standBaseCm: 0,
+    recommendedLayout: 'top-photo',
+  },
+  {
+    id: 'wall-44x64',
+    label: 'Jumbo 44×64',
+    shortDesc: '44 × 64 cm',
+    widthCm: 44,
+    heightCm: 64,
+    standBaseCm: 0,
+    recommendedLayout: 'top-photo',
+  },
+];
+
 export const SHEET_COUNT_PRESETS = [
   { count: 6, label: '6 Lbr', hint: '12 sisi' },
   { count: 7, label: '7 Lbr', hint: 'Standar 2 sisi' },
   { count: 8, label: '8 Lbr', hint: '16 sisi' },
   { count: 13, label: '13 Lbr', hint: 'Standar 1 sisi' },
+] as const;
+
+export const WALL_SHEET_COUNT_PRESETS = [
+  { count: 1, label: '1 Lbr', hint: 'Poster 12 bln' },
+  { count: 4, label: '4 Lbr', hint: 'Triwulan' },
+  { count: 6, label: '6 Lbr', hint: '2 bln / lbr' },
+  { count: 12, label: '12 Lbr', hint: 'Bulanan' },
 ] as const;
 
 export const MONTHS_ID = [
@@ -355,6 +410,7 @@ export function resizeSheetsPreservingEdits(
 }
 
 export const INITIAL_CONFIG: CalendarConfig = {
+  calendarType: 'desk',
   designMode: 'builder',
   previewMode: '3d',
   printSides: 'double',
@@ -381,6 +437,7 @@ export const INITIAL_CONFIG: CalendarConfig = {
   brandFooter: 'KalaMeja Studio · Edisi 2027',
   accentColor: '#DC2626',
   bindingStyle: 'wire-o',
+  wallBindingStyle: 'spiral-hanger',
   wireColorId: 'black',
   standColorId: 'linen-black',
   paperThemeId: 'pure-white',
@@ -553,7 +610,7 @@ export function buildCssFilter(img: ImageAdjustments): string {
 }
 
 export function getWireCountForWidth(widthCm: number): number {
-  return Math.max(6, Math.min(22, Math.round(widthCm * 0.65)));
+  return Math.max(6, Math.min(28, Math.round(widthCm * 0.65)));
 }
 
 export interface SheetDimensionsInfo {

@@ -33,12 +33,20 @@ export const PrintSpecSheet: React.FC<PrintSpecSheetProps> = ({
   onExportMockup,
   onExportFlat,
 }) => {
+  const isWall = config.calendarType === 'wall';
   const widthMm = Math.round(config.widthCm * 10);
   const heightMm = Math.round(config.heightCm * 10);
   const bleedW = widthMm + 6;
   const bleedH = heightMm + 6;
   const safeW = Math.max(20, widthMm - 10);
-  const safeH = Math.max(20, heightMm - (config.bindingStyle === 'wire-o' ? 22 : 10));
+  const safeTopMm = isWall
+    ? config.wallBindingStyle === 'mata-ayam'
+      ? 24
+      : 20
+    : config.bindingStyle === 'wire-o'
+      ? 22
+      : 10;
+  const safeH = Math.max(20, heightMm - safeTopMm);
   const pxW = cmToPx300Dpi(config.widthCm);
   const pxH = cmToPx300Dpi(config.heightCm);
 
@@ -83,8 +91,8 @@ export const PrintSpecSheet: React.FC<PrintSpecSheetProps> = ({
 
   const rows: Array<{ label: string; value: string; note: string }> = [
     {
-      label: 'Konfigurasi Lembar & Sisi',
-      value: `${config.sheetCount} Lembar · ${isDouble ? '2 Sisi (Bolak-Balik)' : '1 Sisi (Depan Saja)'} · ${totalPrintableSides} Halaman Cetak`,
+      label: 'Jenis Produk & Konfigurasi',
+      value: `${isWall ? 'Kalender Dinding' : 'Kalender Meja'} · ${config.sheetCount} Lembar · ${isDouble ? '2 Sisi (Bolak-Balik)' : '1 Sisi'} (${totalPrintableSides} Hal)`,
       note: isDouble
         ? 'Cetak bolak-balik kepala-ketemu-kepala (tumble/top-flip) agar sisi belakang tegak saat dibalik'
         : 'Sisi belakang kertas polos mengikuti warna bahan kertas',
@@ -107,8 +115,13 @@ export const PrintSpecSheet: React.FC<PrintSpecSheetProps> = ({
     {
       label: 'Area Aman Teks (Safe Zone)',
       value: `${(safeW / 10).toFixed(1)} × ${(safeH / 10).toFixed(1)} cm`,
-      note:
-        config.bindingStyle === 'wire-o'
+      note: isWall
+        ? config.wallBindingStyle === 'klep-seng'
+          ? 'Termasuk jarak aman 15 mm di tepi atas untuk jepitan klep seng'
+          : config.wallBindingStyle === 'mata-ayam'
+            ? 'Termasuk jarak aman 19 mm di tepi atas untuk lubang mata ayam'
+            : 'Termasuk jarak aman 15 mm di tepi atas untuk lubang spiral & coakan gantungan'
+        : config.bindingStyle === 'wire-o'
           ? 'Termasuk jarak aman 12 mm di sisi atas untuk lubang ring spiral'
           : 'Margin aman 5 mm dari seluruh tepi potong',
     },
@@ -120,34 +133,50 @@ export const PrintSpecSheet: React.FC<PrintSpecSheetProps> = ({
       note: 'Standar cetak offset & digital printing resolusi tajam',
     },
     {
-      label: 'Jenis Jilid & Ring',
-      value:
-        config.bindingStyle === 'wire-o'
+      label: isWall ? 'Finishing Jilid & Gantungan' : 'Jenis Jilid & Ring',
+      value: isWall
+        ? config.wallBindingStyle === 'spiral-hanger'
+          ? `Spiral Wire-O + Hanger Kawat · ${wireLoops} lubang · ${wire.label}`
+          : config.wallBindingStyle === 'klep-seng'
+            ? `Klep Seng / Klem Kaleng · Lebar ${maxWidthCm.toFixed(1)} cm · ${wire.label}`
+            : `Lubang Paku + Ring Mata Ayam (Eyelet 8 mm) · ${wire.label}`
+        : config.bindingStyle === 'wire-o'
           ? `Twin-Loop Wire-O · ${wireLoops} lubang · Diameter ${ringGauge} · ${wire.label}`
           : config.bindingStyle === 'wood-block'
             ? 'Dudukan Blok Kayu Solid (Kartu Lepas)'
             : 'Lipat Segitiga Tanpa Ring',
-      note:
-        config.bindingStyle === 'wire-o'
+      note: isWall
+        ? config.wallBindingStyle === 'spiral-hanger'
+          ? 'Lengkap dengan coakan setengah lingkaran di tengah atas untuk gantungan paku'
+          : config.wallBindingStyle === 'klep-seng'
+            ? 'Plat seng dijepit pres kuat dengan pengait gantung di bagian tengah'
+            : 'Cincin logam memperkuat kertas agar tidak sobek saat digantung'
+        : config.bindingStyle === 'wire-o'
           ? config.customCoverSize
             ? `Jarak ring disejajarkan pada lebar punggung ${spineWidthCm.toFixed(1)} cm agar lubang cover & isi presisi`
             : `Pitch 3:1 disesuaikan dengan ketebalan ${config.sheetCount} lembar Art Carton`
           : 'Tidak memerlukan pelubangan kertas bagian atas',
     },
+    ...(!isWall
+      ? [
+          {
+            label: 'Dudukan (Stand Hardboard)',
+            value:
+              config.bindingStyle === 'wood-block'
+                ? `${stand.label} · Lebar ${(maxWidthCm + 1.6).toFixed(1)} cm · Tebal 2.3 cm`
+                : `${stand.label} · ${maxWidthCm.toFixed(1)} × ${(maxHeightCm + config.standBaseCm).toFixed(1)} cm · Board 30 (2 mm)`,
+            note: config.customCoverSize
+              ? 'Ukuran hardboard otomatis mengikuti dimensi terbesar antara cover dan isi'
+              : 'Total tinggi berdiri saat diletakkan di atas meja',
+          },
+        ]
+      : []),
     {
-      label: 'Dudukan (Stand Hardboard)',
-      value:
-        config.bindingStyle === 'wood-block'
-          ? `${stand.label} · Lebar ${(maxWidthCm + 1.6).toFixed(1)} cm · Tebal 2.3 cm`
-          : `${stand.label} · ${maxWidthCm.toFixed(1)} × ${(maxHeightCm + config.standBaseCm).toFixed(1)} cm · Board 30 (2 mm)`,
-      note: config.customCoverSize
-        ? 'Ukuran hardboard otomatis mengikuti dimensi terbesar antara cover dan isi'
-        : 'Total tinggi berdiri saat diletakkan di atas meja',
-    },
-    {
-      label: `Kertas (${config.sheetCount} Lembar)`,
-      value: `${paper.label} · Art Carton 260 gsm`,
-      note: 'Disarankan laminasi doff (matte) agar tidak silau cahaya meja',
+      label: `Rekomendasi Kertas (${config.sheetCount} Lembar)`,
+      value: `${paper.label} · ${isWall ? 'Art Paper 150 gsm' : 'Art Carton 260 gsm'}`,
+      note: isWall
+        ? 'Ringan agar gantung rapi dan tidak melengkung di dinding (opsional cover 210 gsm)'
+        : 'Disarankan laminasi doff (matte) agar tidak silau cahaya meja',
     },
   ];
 
@@ -158,7 +187,10 @@ export const PrintSpecSheet: React.FC<PrintSpecSheetProps> = ({
           Spesifikasi Produksi &amp; Ekspor
         </h1>
         <p className="text-sm text-[#64748B] mt-1">
-          Ringkasan teknis otomatis untuk kalender{' '}
+          Ringkasan teknis otomatis untuk{' '}
+          <span className="font-medium text-[#18181B]">
+            {isWall ? 'Kalender Dinding' : 'Kalender Meja'}
+          </span>{' '}
           {config.customCoverSize ? (
             <span className="font-mono-num text-[#18181B]">
               Cover Depan {config.frontCoverWidthCm.toFixed(1)}×

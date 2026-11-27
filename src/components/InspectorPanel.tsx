@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  CheckCircle2,
   Copy,
   FlipHorizontal2,
   Images,
@@ -8,6 +9,7 @@ import {
   RotateCw,
   Upload,
 } from 'lucide-react';
+import { readImageFileWithMeta } from '../utils/imageCompression';
 import {
   ACCENT_COLORS,
   cmToPx300Dpi,
@@ -18,11 +20,15 @@ import {
   type SheetDimensionsInfo,
   SIZE_PRESETS,
   STAND_COLORS,
+  WALL_SHEET_COUNT_PRESETS,
+  WALL_SIZE_PRESETS,
   WIRE_COLORS,
 } from '../data/calendarData';
 import type {
   BindingStyle,
   CalendarConfig,
+  CalendarSheet,
+  CalendarType,
   FontStyle,
   ImageAdjustments,
   ImageFilterPreset,
@@ -32,17 +38,23 @@ import type {
   PrintSides,
   SheetSide,
   SizePreset,
+  WallBindingStyle,
 } from '../types/calendar';
 
 interface InspectorPanelProps {
   activeTab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   config: CalendarConfig;
+  sheets: CalendarSheet[];
+  activeSheetIndex: number;
   activePage: PageConfig;
   activeSheetNumber: number;
   activeSheetDims: SheetDimensionsInfo;
   activeSide: SheetSide;
+  onChangeCalendarType: (type: CalendarType) => void;
   onSelectSide: (side: SheetSide) => void;
+  onSelectSheetAndSide: (sheetIdx: number, side: SheetSide) => void;
+  onUploadFileToSlot: (sheetIdx: number, side: SheetSide, file: File) => void;
   onUpdateConfig: (patch: Partial<CalendarConfig>) => void;
   onChangeSheetCount: (count: number) => void;
   onChangePrintSides: (sides: PrintSides) => void;
@@ -76,11 +88,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   activeTab,
   onTabChange,
   config,
+  sheets,
+  activeSheetIndex,
   activePage,
   activeSheetNumber,
   activeSheetDims,
   activeSide,
+  onChangeCalendarType,
   onSelectSide,
+  onSelectSheetAndSide,
+  onUploadFileToSlot,
   onUpdateConfig,
   onChangeSheetCount,
   onChangePrintSides,
@@ -96,24 +113,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 }) => {
   const singleFileInputRef = useRef<HTMLInputElement | null>(null);
   const batchFileInputRef = useRef<HTMLInputElement | null>(null);
+  const slotFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSlotRef = useRef<{ sheetIdx: number; side: SheetSide } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const handleSingleFile = (file: File | undefined) => {
     if (!file || !file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdatePageImage({
-          src: reader.result,
-          fileName: file.name,
-          offsetX: 0,
-          offsetY: 0,
-          zoom: 1,
-          rotation: 0,
-        });
-      }
-    };
-    reader.readAsDataURL(file);
+    void readImageFileWithMeta(file).then((parsed) => {
+      if (!parsed) return;
+      onUpdatePageImage({
+        src: parsed.src,
+        fileName: parsed.fileName,
+        naturalWidth: parsed.naturalWidth,
+        naturalHeight: parsed.naturalHeight,
+        offsetX: 0,
+        offsetY: 0,
+        zoom: 1,
+        rotation: 0,
+      });
+    });
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -126,16 +144,51 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     }
   };
 
+  const isWall = config.calendarType === 'wall';
   const pxW = cmToPx300Dpi(activeSheetDims.widthCm);
   const pxH = cmToPx300Dpi(activeSheetDims.heightCm);
   const ratio = (activeSheetDims.widthCm / activeSheetDims.heightCm).toFixed(2);
   const isDouble = config.printSides === 'double';
   const totalSides = config.sheetCount * (isDouble ? 2 : 1);
 
+  const sizePresets = isWall ? WALL_SIZE_PRESETS : SIZE_PRESETS;
+  const sheetPresets = isWall ? WALL_SHEET_COUNT_PRESETS : SHEET_COUNT_PRESETS;
+  const minW = isWall ? 18 : 10;
+  const maxW = isWall ? 60 : 30;
+  const minH = isWall ? 24 : 8;
+  const maxH = isWall ? 80 : 28;
+  const minCoverW = isWall ? 15 : 10;
+  const minCoverH = isWall ? 12 : 6;
+
   return (
     <aside className="w-full lg:w-[356px] xl:w-[372px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-[#E4E6EB] flex flex-col lg:h-[calc(100vh-57px)]">
-      {/* Mode Desain Switcher + Segmented Inspector Tabs */}
-      <div className="px-4 pt-3.5 pb-3 border-b border-[#ECEEF2] shrink-0 space-y-2.5">
+      {/* Calendar Type + Design Mode + Segmented Inspector Tabs */}
+      <div className="px-4 pt-3.5 pb-3 border-b border-[#ECEEF2] shrink-0 space-y-2">
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#F2F4F7] rounded-lg">
+          <button
+            type="button"
+            onClick={() => onChangeCalendarType('desk')}
+            className={`py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              !isWall
+                ? 'bg-[#18181B] text-white shadow-xs'
+                : 'text-[#64748B] hover:text-[#18181B]'
+            }`}
+          >
+            Kalender Meja
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeCalendarType('wall')}
+            className={`py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isWall
+                ? 'bg-[#18181B] text-white shadow-xs'
+                : 'text-[#64748B] hover:text-[#18181B]'
+            }`}
+          >
+            Kalender Dinding
+          </button>
+        </div>
+
         <div className="grid grid-cols-2 gap-1 p-1 bg-[#F2F4F7] rounded-lg">
           <button
             type="button"
@@ -156,7 +209,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             }}
             className={`py-1.5 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               config.designMode === 'ready-artwork'
-                ? 'bg-[#18181B] text-white shadow-xs'
+                ? 'bg-white text-[#18181B] shadow-xs'
                 : 'text-[#64748B] hover:text-[#18181B]'
             }`}
           >
@@ -231,7 +284,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               {/* Quick Sheet Count Presets */}
               <div className="grid grid-cols-4 gap-1.5">
-                {SHEET_COUNT_PRESETS.map((p) => {
+                {sheetPresets.map((p) => {
                   const active = config.sheetCount === p.count;
                   return (
                     <button
@@ -290,7 +343,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             <section>
               <div className="flex items-center justify-between mb-3">
-                <h2 className="text-[13px] font-semibold text-[#18181B]">Preset Ukuran Standar</h2>
+                <h2 className="text-[13px] font-semibold text-[#18181B]">
+                  {isWall ? 'Preset Ukuran Dinding' : 'Preset Ukuran Meja'}
+                </h2>
                 <button
                   type="button"
                   onClick={onSwapOrientation}
@@ -301,7 +356,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {SIZE_PRESETS.map((preset) => {
+                {sizePresets.map((preset) => {
                   const isActive = config.presetId === preset.id;
                   return (
                     <button
@@ -361,12 +416,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <input
                       id="width-cm"
                       type="number"
-                      min={10}
-                      max={30}
+                      min={minW}
+                      max={maxW}
                       step={0.5}
                       value={config.widthCm}
                       onChange={(e) => {
-                        const val = Math.max(10, Math.min(30, Number(e.target.value) || 10));
+                        const val = Math.max(minW, Math.min(maxW, Number(e.target.value) || minW));
                         onUpdateConfig({ widthCm: val, presetId: 'custom' });
                       }}
                       className="w-16 px-2 py-1 text-right text-xs font-mono-num border border-[#E2E5EC] rounded-md focus:outline-none focus:border-[#18181B]"
@@ -376,8 +431,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={10}
-                  max={30}
+                  min={minW}
+                  max={maxW}
                   step={0.5}
                   value={config.widthCm}
                   onChange={(e) =>
@@ -396,12 +451,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <input
                       id="height-cm"
                       type="number"
-                      min={8}
-                      max={28}
+                      min={minH}
+                      max={maxH}
                       step={0.5}
                       value={config.heightCm}
                       onChange={(e) => {
-                        const val = Math.max(8, Math.min(28, Number(e.target.value) || 8));
+                        const val = Math.max(minH, Math.min(maxH, Number(e.target.value) || minH));
                         onUpdateConfig({ heightCm: val, presetId: 'custom' });
                       }}
                       className="w-16 px-2 py-1 text-right text-xs font-mono-num border border-[#E2E5EC] rounded-md focus:outline-none focus:border-[#18181B]"
@@ -411,8 +466,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={8}
-                  max={28}
+                  min={minH}
+                  max={maxH}
                   step={0.5}
                   value={config.heightCm}
                   onChange={(e) =>
@@ -464,12 +519,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             onClick={() =>
                               onUpdateConfig({
                                 frontCoverWidthCm: config.widthCm,
-                                frontCoverHeightCm: Math.max(6, Number((config.heightCm - 3).toFixed(1))),
+                                frontCoverHeightCm: Math.max(
+                                  minCoverH,
+                                  Number((config.heightCm - (isWall ? 6 : 3)).toFixed(1))
+                                ),
                               })
                             }
                             className="text-[#1E3A8A] hover:text-[#1D4ED8] font-medium cursor-pointer whitespace-nowrap"
                           >
-                            -3 cm
+                            {isWall ? '-6 cm' : '-3 cm'}
                           </button>
                           <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
                           <button
@@ -496,12 +554,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             <input
                               id="front-cover-w"
                               type="number"
-                              min={10}
-                              max={30}
+                              min={minCoverW}
+                              max={maxW}
                               step={0.5}
                               value={config.frontCoverWidthCm}
                               onChange={(e) => {
-                                const val = Math.max(10, Math.min(30, Number(e.target.value) || 10));
+                                const val = Math.max(
+                                  minCoverW,
+                                  Math.min(maxW, Number(e.target.value) || minCoverW)
+                                );
                                 onUpdateConfig({ frontCoverWidthCm: val });
                               }}
                               className="w-16 px-2 py-0.5 text-right text-xs font-mono-num border border-[#E2E5EC] rounded-md focus:outline-none focus:border-[#18181B]"
@@ -511,8 +572,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         </div>
                         <input
                           type="range"
-                          min={10}
-                          max={30}
+                          min={minCoverW}
+                          max={maxW}
                           step={0.5}
                           value={config.frontCoverWidthCm}
                           onChange={(e) =>
@@ -531,12 +592,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             <input
                               id="front-cover-h"
                               type="number"
-                              min={6}
-                              max={28}
+                              min={minCoverH}
+                              max={maxH}
                               step={0.5}
                               value={config.frontCoverHeightCm}
                               onChange={(e) => {
-                                const val = Math.max(6, Math.min(28, Number(e.target.value) || 6));
+                                const val = Math.max(
+                                  minCoverH,
+                                  Math.min(maxH, Number(e.target.value) || minCoverH)
+                                );
                                 onUpdateConfig({ frontCoverHeightCm: val });
                               }}
                               className="w-16 px-2 py-0.5 text-right text-xs font-mono-num border border-[#E2E5EC] rounded-md focus:outline-none focus:border-[#18181B]"
@@ -546,8 +610,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         </div>
                         <input
                           type="range"
-                          min={6}
-                          max={28}
+                          min={minCoverH}
+                          max={maxH}
                           step={0.5}
                           value={config.frontCoverHeightCm}
                           onChange={(e) =>
@@ -603,12 +667,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               <input
                                 id="back-cover-w"
                                 type="number"
-                                min={10}
-                                max={30}
+                                min={minCoverW}
+                                max={maxW}
                                 step={0.5}
                                 value={config.backCoverWidthCm}
                                 onChange={(e) => {
-                                  const val = Math.max(10, Math.min(30, Number(e.target.value) || 10));
+                                  const val = Math.max(
+                                    minCoverW,
+                                    Math.min(maxW, Number(e.target.value) || minCoverW)
+                                  );
                                   onUpdateConfig({ backCoverWidthCm: val });
                                 }}
                                 className="w-16 px-2 py-0.5 text-right text-xs font-mono-num border border-[#E2E5EC] rounded-md focus:outline-none focus:border-[#18181B]"
@@ -618,8 +685,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           </div>
                           <input
                             type="range"
-                            min={10}
-                            max={30}
+                            min={minCoverW}
+                            max={maxW}
                             step={0.5}
                             value={config.backCoverWidthCm}
                             onChange={(e) =>
@@ -638,12 +705,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               <input
                                 id="back-cover-h"
                                 type="number"
-                                min={6}
-                                max={28}
+                                min={minCoverH}
+                                max={maxH}
                                 step={0.5}
                                 value={config.backCoverHeightCm}
                                 onChange={(e) => {
-                                  const val = Math.max(6, Math.min(28, Number(e.target.value) || 6));
+                                  const val = Math.max(
+                                    minCoverH,
+                                    Math.min(maxH, Number(e.target.value) || minCoverH)
+                                  );
                                   onUpdateConfig({ backCoverHeightCm: val });
                                 }}
                                 className="w-16 px-2 py-0.5 text-right text-xs font-mono-num border border-[#E2E5EC] rounded-md focus:outline-none focus:border-[#18181B]"
@@ -653,8 +723,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           </div>
                           <input
                             type="range"
-                            min={6}
-                            max={28}
+                            min={minCoverH}
+                            max={maxH}
                             step={0.5}
                             value={config.backCoverHeightCm}
                             onChange={(e) =>
@@ -673,7 +743,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 )}
               </div>
 
-              {config.bindingStyle !== 'wood-block' && (
+              {!isWall && config.bindingStyle !== 'wood-block' && (
                 <div className="pt-2 border-t border-[#ECEEF2]">
                   <div className="flex items-center justify-between mb-1.5">
                     <label htmlFor="stand-cm" className="text-xs font-medium text-[#52525B]">
@@ -815,6 +885,53 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </p>
               )}
 
+              {/* Active Page Uploaded File Preview Card */}
+              <div className="rounded-xl border border-[#E4E6EB] bg-white p-2.5 flex items-center gap-3">
+                <div className="w-16 h-12 rounded-lg overflow-hidden bg-[#F1F5F9] border border-[#ECEEF2] shrink-0">
+                  <img
+                    src={activePage.image.src}
+                    alt={activePage.image.fileName || activePage.label}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-bold font-mono-num px-1.5 py-0.5 rounded bg-[#18181B] text-white shrink-0">
+                      Hal {activeSheetNumber}
+                      {isDouble ? (activeSide === 'front' ? 'A' : 'B') : ''}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold truncate ${
+                        activePage.image.src.startsWith('data:')
+                          ? 'text-emerald-700'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      {activePage.image.src.startsWith('data:') ? 'File Terunggah' : 'Contoh Studio'}
+                    </span>
+                  </div>
+                  <div
+                    className="text-xs font-medium text-[#18181B] truncate mt-0.5"
+                    title={activePage.image.fileName || activePage.label}
+                  >
+                    {activePage.image.fileName || activePage.label}
+                  </div>
+                  {activePage.image.naturalWidth && activePage.image.naturalHeight ? (
+                    <div className="text-[10px] font-mono-num text-[#64748B]">
+                      {activePage.image.naturalWidth} × {activePage.image.naturalHeight} px
+                    </div>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => singleFileInputRef.current?.click()}
+                  className="px-2.5 py-1.5 text-[11px] font-medium text-[#18181B] bg-[#F8FAFC] border border-[#E2E5EC] rounded-lg hover:bg-[#F1F5F9] transition-colors shrink-0 cursor-pointer"
+                >
+                  Ganti
+                </button>
+              </div>
+
               {/* Drag-and-Drop Photo Upload */}
               <div
                 onDragOver={(e) => {
@@ -824,22 +941,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 onDragLeave={() => setIsDragOver(false)}
                 onDrop={handleDrop}
                 onClick={() => singleFileInputRef.current?.click()}
-                className={`rounded-lg border border-dashed p-4 text-center cursor-pointer transition-colors ${
+                className={`rounded-lg border border-dashed p-3.5 text-center cursor-pointer transition-colors ${
                   isDragOver
                     ? 'border-[#1E3A8A] bg-[#EFF6FF]'
                     : 'border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#94A3B8]'
                 }`}
               >
-                <Upload className="w-4 h-4 mx-auto text-[#52525B] mb-1.5" />
+                <Upload className="w-4 h-4 mx-auto text-[#52525B] mb-1" />
                 <div className="text-xs font-medium text-[#18181B]">
                   {config.designMode === 'ready-artwork'
-                    ? `Unggah file untuk ${activeSide === 'front' ? 'Sisi Depan (A)' : 'Sisi Belakang (B)'}`
-                    : 'Klik atau seret foto ke sini'}
+                    ? `Unggah file untuk Hal ${activeSheetNumber}${isDouble ? (activeSide === 'front' ? 'A (Depan)' : 'B (Belakang)') : ''}`
+                    : 'Klik atau seret 1 atau banyak foto ke sini'}
                 </div>
-                <div className="text-[11px] text-[#64748B] mt-0.5 truncate">
-                  {activePage.image.fileName
-                    ? activePage.image.fileName
-                    : 'JPG, PNG, atau WebP · Resolusi tinggi disarankan'}
+                <div className="text-[11px] text-[#64748B] mt-0.5">
+                  Seret banyak file sekaligus untuk membuka Preview Urutan Halaman
                 </div>
                 <input
                   ref={singleFileInputRef}
@@ -886,6 +1001,124 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </button>
               </div>
 
+              {/* Per-Page Uploaded Files Preview Strip (Hal 1, Hal 2, ...) */}
+              <div className="pt-1 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#18181B]">
+                    Preview File per Halaman
+                  </span>
+                  <span className="text-[11px] font-mono-num text-[#64748B]">
+                    {sheets.reduce((acc, s) => {
+                      let c = acc;
+                      if (s.front.image.src.startsWith('data:')) c += 1;
+                      if (isDouble && s.back.image.src.startsWith('data:')) c += 1;
+                      return c;
+                    }, 0)}
+                    /{totalSides} diunggah
+                  </span>
+                </div>
+
+                <input
+                  ref={slotFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    const target = pendingSlotRef.current;
+                    if (file && target) {
+                      onUploadFileToSlot(target.sheetIdx, target.side, file);
+                    }
+                    pendingSlotRef.current = null;
+                    e.target.value = '';
+                  }}
+                />
+
+                <div className="grid grid-cols-2 gap-2 max-h-[248px] overflow-y-auto studio-scroll pr-0.5">
+                  {sheets.flatMap((sheet, idx) => {
+                    const sidesToShow: SheetSide[] = isDouble ? ['front', 'back'] : ['front'];
+                    return sidesToShow.map((side) => {
+                      const face = side === 'front' ? sheet.front : sheet.back;
+                      const isCurrent = idx === activeSheetIndex && side === activeSide;
+                      const isUploaded = face.image.src.startsWith('data:');
+                      const pageBadge = isDouble
+                        ? `Hal ${sheet.sheetNumber}${side === 'front' ? 'A' : 'B'}`
+                        : `Hal ${sheet.sheetNumber}`;
+                      const shortName =
+                        idx === 0 && side === 'front'
+                          ? 'Cover Depan'
+                          : sheets.length >= 2 && idx === sheets.length - 1 && side === 'front'
+                            ? 'Cover Blkg'
+                            : face.shortLabel;
+
+                      return (
+                        <div
+                          key={`${sheet.id}-${side}`}
+                          onClick={() => onSelectSheetAndSide(idx, side)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onSelectSheetAndSide(idx, side);
+                            }
+                          }}
+                          className={`group rounded-lg border overflow-hidden transition-all cursor-pointer text-left ${
+                            isCurrent
+                              ? 'border-[#18181B] ring-1 ring-[#18181B]/20 bg-[#F8FAFC]'
+                              : 'border-[#E4E6EB] bg-white hover:border-[#94A3B8]'
+                          }`}
+                        >
+                          <div className="relative aspect-[16/10] bg-[#F1F5F9] overflow-hidden">
+                            <img
+                              src={face.image.src}
+                              alt={`${pageBadge} ${shortName}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[9px] font-bold font-mono-num rounded bg-black/75 text-white">
+                              {pageBadge}
+                            </span>
+                            {isUploaded && (
+                              <span
+                                title="File kustom terunggah"
+                                className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs"
+                              >
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                          </div>
+                          <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-[#18181B] truncate">
+                                {shortName}
+                              </div>
+                              <div className="text-[10px] text-[#64748B] truncate">
+                                {isUploaded && face.image.fileName
+                                  ? face.image.fileName
+                                  : 'Default'}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              title={`Upload file untuk ${pageBadge}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pendingSlotRef.current = { sheetIdx: idx, side };
+                                slotFileInputRef.current?.click();
+                              }}
+                              className="p-1 rounded border border-[#E2E5EC] text-[#52525B] hover:text-[#18181B] hover:bg-[#F1F5F9] shrink-0 cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    });
+                  })}
+                </div>
+              </div>
+
               {/* Built-in Gallery Samples */}
               <div>
                 <div className="text-[11px] font-medium text-[#64748B] mb-2">
@@ -902,6 +1135,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           onUpdatePageImage({
                             src: sample.src,
                             fileName: sample.label,
+                            naturalWidth: undefined,
+                            naturalHeight: undefined,
                             offsetX: 0,
                             offsetY: 0,
                             zoom: 1,
@@ -1512,56 +1747,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {/* ================= TAB 4: FISIK ================= */}
         {activeTab === 'fisik' && (
           <>
-            <section>
-              <h2 className="text-[13px] font-semibold text-[#18181B] mb-3">
-                Model Jilid &amp; Dudukan
-              </h2>
-              <div className="space-y-2">
-                {(
-                  [
-                    {
-                      id: 'wire-o',
-                      label: 'Ring Kawat Ganda (Wire-O)',
-                      desc: 'Dudukan segitiga hardboard dengan ring spiral atas',
-                    },
-                    {
-                      id: 'wood-block',
-                      label: 'Dudukan Blok Kayu',
-                      desc: 'Kartu kalender lepas disisipkan pada alas kayu solid',
-                    },
-                    {
-                      id: 'tent-fold',
-                      label: 'Lipat Segitiga (Tanpa Ring)',
-                      desc: 'Permukaan bersih tanpa lubang spiral di tepi atas',
-                    },
-                  ] as Array<{ id: BindingStyle; label: string; desc: string }>
-                ).map((b) => {
-                  const active = config.bindingStyle === b.id;
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => onUpdateConfig({ bindingStyle: b.id })}
-                      className={`w-full text-left px-3.5 py-2.5 rounded-lg border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[#18181B] bg-[#F8FAFC]'
-                          : 'border-[#E4E6EB] bg-white hover:border-[#CBD5E1]'
-                      }`}
-                    >
-                      <div className="text-xs font-semibold text-[#18181B]">{b.label}</div>
-                      <div className="text-[11px] text-[#64748B] mt-0.5">{b.desc}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            {config.bindingStyle === 'wire-o' && (
+            {isWall ? (
               <>
+                <section>
+                  <h2 className="text-[13px] font-semibold text-[#18181B] mb-3">
+                    Model Jilid &amp; Gantungan Dinding
+                  </h2>
+                  <div className="space-y-2">
+                    {(
+                      [
+                        {
+                          id: 'spiral-hanger',
+                          label: 'Ring Spiral & Gantungan Kawat',
+                          desc: 'Ring kawat ganda dengan lengkung kawat gantung di tengah atas',
+                        },
+                        {
+                          id: 'klep-seng',
+                          label: 'Klep Seng / Klem Kaleng',
+                          desc: 'Jepitan plat logam klasik sepanjang tepi atas dengan pengait paku',
+                        },
+                        {
+                          id: 'mata-ayam',
+                          label: 'Lubang Paku / Mata Ayam',
+                          desc: 'Cincin logam mata ayam di tengah atas, cocok untuk poster/lembar',
+                        },
+                      ] as Array<{ id: WallBindingStyle; label: string; desc: string }>
+                    ).map((b) => {
+                      const active = config.wallBindingStyle === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => onUpdateConfig({ wallBindingStyle: b.id })}
+                          className={`w-full text-left px-3.5 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#18181B] bg-[#F8FAFC]'
+                              : 'border-[#E4E6EB] bg-white hover:border-[#CBD5E1]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold text-[#18181B]">{b.label}</div>
+                          <div className="text-[11px] text-[#64748B] mt-0.5">{b.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
                 <div className="h-px bg-[#ECEEF2]" />
+
                 <section>
                   <div className="flex items-center justify-between mb-2.5">
-                    <h2 className="text-[13px] font-semibold text-[#18181B]">Warna Ring Kawat</h2>
+                    <h2 className="text-[13px] font-semibold text-[#18181B]">
+                      {config.wallBindingStyle === 'klep-seng'
+                        ? 'Warna Klep Seng'
+                        : config.wallBindingStyle === 'mata-ayam'
+                          ? 'Warna Ring Mata Ayam'
+                          : 'Warna Ring Spiral & Gantungan'}
+                    </h2>
                     <span className="text-xs text-[#64748B]">
                       {WIRE_COLORS.find((w) => w.id === config.wireColorId)?.label}
                     </span>
@@ -1589,41 +1831,124 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                 </section>
               </>
+            ) : (
+              <>
+                <section>
+                  <h2 className="text-[13px] font-semibold text-[#18181B] mb-3">
+                    Model Jilid &amp; Dudukan
+                  </h2>
+                  <div className="space-y-2">
+                    {(
+                      [
+                        {
+                          id: 'wire-o',
+                          label: 'Ring Kawat Ganda (Wire-O)',
+                          desc: 'Dudukan segitiga hardboard dengan ring spiral atas',
+                        },
+                        {
+                          id: 'wood-block',
+                          label: 'Dudukan Blok Kayu',
+                          desc: 'Kartu kalender lepas disisipkan pada alas kayu solid',
+                        },
+                        {
+                          id: 'tent-fold',
+                          label: 'Lipat Segitiga (Tanpa Ring)',
+                          desc: 'Permukaan bersih tanpa lubang spiral di tepi atas',
+                        },
+                      ] as Array<{ id: BindingStyle; label: string; desc: string }>
+                    ).map((b) => {
+                      const active = config.bindingStyle === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => onUpdateConfig({ bindingStyle: b.id })}
+                          className={`w-full text-left px-3.5 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#18181B] bg-[#F8FAFC]'
+                              : 'border-[#E4E6EB] bg-white hover:border-[#CBD5E1]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold text-[#18181B]">{b.label}</div>
+                          <div className="text-[11px] text-[#64748B] mt-0.5">{b.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {config.bindingStyle === 'wire-o' && (
+                  <>
+                    <div className="h-px bg-[#ECEEF2]" />
+                    <section>
+                      <div className="flex items-center justify-between mb-2.5">
+                        <h2 className="text-[13px] font-semibold text-[#18181B]">
+                          Warna Ring Kawat
+                        </h2>
+                        <span className="text-xs text-[#64748B]">
+                          {WIRE_COLORS.find((w) => w.id === config.wireColorId)?.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        {WIRE_COLORS.map((swatch) => {
+                          const active = config.wireColorId === swatch.id;
+                          return (
+                            <button
+                              key={swatch.id}
+                              type="button"
+                              title={swatch.label}
+                              onClick={() => onUpdateConfig({ wireColorId: swatch.id })}
+                              className={`w-8 h-8 rounded-full border transition-transform cursor-pointer ${
+                                active
+                                  ? 'ring-2 ring-offset-2 ring-[#18181B] scale-105'
+                                  : 'border-black/15 hover:scale-105'
+                              }`}
+                              style={{
+                                background: `linear-gradient(135deg, ${swatch.secondaryHex ?? swatch.hex} 0%, ${swatch.hex} 100%)`,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </section>
+                  </>
+                )}
+
+                <div className="h-px bg-[#ECEEF2]" />
+
+                <section>
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h2 className="text-[13px] font-semibold text-[#18181B]">
+                      {config.bindingStyle === 'wood-block'
+                        ? 'Warna Blok Kayu'
+                        : 'Material Dudukan Hardboard'}
+                    </h2>
+                    <span className="text-xs text-[#64748B]">
+                      {STAND_COLORS.find((s) => s.id === config.standColorId)?.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-2">
+                    {STAND_COLORS.map((swatch) => {
+                      const active = config.standColorId === swatch.id;
+                      return (
+                        <button
+                          key={swatch.id}
+                          type="button"
+                          title={swatch.label}
+                          onClick={() => onUpdateConfig({ standColorId: swatch.id })}
+                          className={`h-8 rounded-md border transition-transform cursor-pointer ${
+                            active
+                              ? 'ring-2 ring-offset-2 ring-[#18181B] scale-105'
+                              : 'border-black/15 hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: swatch.hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              </>
             )}
-
-            <div className="h-px bg-[#ECEEF2]" />
-
-            <section>
-              <div className="flex items-center justify-between mb-2.5">
-                <h2 className="text-[13px] font-semibold text-[#18181B]">
-                  {config.bindingStyle === 'wood-block'
-                    ? 'Warna Blok Kayu'
-                    : 'Material Dudukan Hardboard'}
-                </h2>
-                <span className="text-xs text-[#64748B]">
-                  {STAND_COLORS.find((s) => s.id === config.standColorId)?.label}
-                </span>
-              </div>
-              <div className="grid grid-cols-6 gap-2">
-                {STAND_COLORS.map((swatch) => {
-                  const active = config.standColorId === swatch.id;
-                  return (
-                    <button
-                      key={swatch.id}
-                      type="button"
-                      title={swatch.label}
-                      onClick={() => onUpdateConfig({ standColorId: swatch.id })}
-                      className={`h-8 rounded-md border transition-transform cursor-pointer ${
-                        active
-                          ? 'ring-2 ring-offset-2 ring-[#18181B] scale-105'
-                          : 'border-black/15 hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: swatch.hex }}
-                    />
-                  );
-                })}
-              </div>
-            </section>
 
             <div className="h-px bg-[#ECEEF2]" />
 
