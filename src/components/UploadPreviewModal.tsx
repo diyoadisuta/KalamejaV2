@@ -7,7 +7,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { getSheetDimensions } from '../data/calendarData';
+import { getSheetDimensions, getSlotPageTag } from '../data/calendarData';
 import type {
   CalendarConfig,
   CalendarSheet,
@@ -72,15 +72,18 @@ export const UploadPreviewModal: React.FC<UploadPreviewModalProps> = ({
 
       const pushSlot = (side: SheetSide) => {
         const page = side === 'front' ? sheet.front : sheet.back;
-        const pageTag = isDouble
-          ? `Hal ${sheet.sheetNumber}${side === 'front' ? 'A · Depan' : 'B · Belakang'}`
-          : `Hal ${sheet.sheetNumber}`;
+        const pageTag = getSlotPageTag(i, sheets.length, side, config.printSides);
         slots.push({
           sheetIdx: i,
           sheetNumber: sheet.sheetNumber,
           side,
           pageTag,
-          roleLabel: i === 0 && side === 'front' ? 'Cover Depan' : page.label,
+          roleLabel:
+            i === 0 && side === 'front'
+              ? 'Cover Depan'
+              : sheets.length >= 2 && i === sheets.length - 1 && side === 'back'
+                ? 'Cover Belakang'
+                : page.label,
           dimsLabel,
         });
       };

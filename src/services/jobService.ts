@@ -1,16 +1,3 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  Timestamp,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   CalendarConfig,
   CalendarSheet,
@@ -20,6 +7,7 @@ import type {
   PageConfig,
 } from '../types/calendar';
 import { compressImageSrcForStorage, generateJobThumbnail } from '../utils/imageCompression';
+import { getAuthHeaders } from './authService';
 
 function clampNumber(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
@@ -129,18 +117,6 @@ function buildDimensionsLabel(cfg: CalendarConfig): string {
   return clampString(base, 60);
 }
 
-function makeSafeId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function toMillis(val: unknown): number {
-  if (val instanceof Timestamp) return val.toMillis();
-  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
-    return (val as { toMillis: () => number }).toMillis();
-  }
-  return Date.now();
-}
-
 export interface SaveJobInput {
   title: string;
   clientName: string;
@@ -151,75 +127,73 @@ export interface SaveJobInput {
   thumbnailOverride?: string;
 }
 
-export function subscribeUserJobs(
-  uid: string,
-  onJobs: (jobs: MockupJobRecord[]) => void,
-  onError?: (err: Error) => void
-): () => void {
-  const path = 'jobs';
-  const q = query(collection(db, path), where('ownerId', '==', uid));
+type JobsListener = (jobs: MockupJobRecord[]) => void;
+const listeners = new Set<JobsListener>();
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items: MockupJobRecord[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          ownerId: String(data.ownerId || uid),
-          title: String(data.title || 'Project Tanpa Nama'),
-          clientName: String(data.clientName || ''),
-          notes: String(data.notes || ''),
-          status: (data.status as JobStatus) || 'draft',
-          calendarType: data.calendarType === 'wall' ? 'wall' : 'desk',
-          sheetCount: Number(data.sheetCount || 7),
-          printSides: data.printSides === 'double' ? 'double' : 'single',
-          dimensionsLabel: String(data.dimensionsLabel || ''),
-          thumbnail: String(data.thumbnail || ''),
-          config: data.config as CalendarConfig,
-          createdAtMs: toMillis(data.createdAt),
-          updatedAtMs: toMillis(data.updatedAt),
-        };
-      });
-      items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-      onJobs(items);
-    },
-    (error) => {
-      if (onError) onError(error);
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
-  );
-}
-
-export async function loadJobSheets(uid: string, jobId: string): Promise<CalendarSheet[]> {
-  const path = `jobs/${jobId}/sheets`;
+async function notifyListeners(): Promise<void> {
   try {
-    const q = query(
-      collection(db, 'jobs', jobId, 'sheets'),
-      where('ownerId', '==', uid),
-      where('jobId', '==', jobId)
-    );
-    const snap = await getDocs(q);
-    const sheets: CalendarSheet[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        sheetNumber: Number(data.sheetNumber || 1),
-        front: data.front as PageConfig,
-        back: data.back as PageConfig,
-      };
-    });
-    sheets.sort((a, b) => a.sheetNumber - b.sheetNumber);
-    return sheets;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    const list = await fetchUserJobs();
+    for (const cb of listeners) {
+      cb(list);
+    }
+  } catch {
+    // ignore listener refresh errors
   }
 }
 
-export async function createMockupJob(uid: string, input: SaveJobInput): Promise<string> {
-  const jobId = makeSafeId('job');
-  const jobPath = `jobs/${jobId}`;
+export async function fetchUserJobs(): Promise<MockupJobRecord[]> {
+  const res = await fetch('/api/jobs', {
+    method: 'GET',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    jobs?: MockupJobRecord[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memuat daftar project.');
+  }
+  return Array.isArray(data.jobs) ? data.jobs : [];
+}
 
+export function subscribeUserJobs(
+  _uid: string,
+  onJobs: (jobs: MockupJobRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  listeners.add(onJobs);
+
+  fetchUserJobs()
+    .then((jobs) => {
+      onJobs(jobs);
+    })
+    .catch((err) => {
+      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+    });
+
+  return () => {
+    listeners.delete(onJobs);
+  };
+}
+
+export async function loadJobSheets(_uid: string, jobId: string): Promise<CalendarSheet[]> {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/sheets`, {
+    method: 'GET',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    sheets?: CalendarSheet[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memuat lembar kalender.');
+  }
+  const sheets = Array.isArray(data.sheets) ? data.sheets : [];
+  sheets.sort((a, b) => a.sheetNumber - b.sheetNumber);
+  return sheets;
+}
+
+export async function createMockupJob(_uid: string, input: SaveJobInput): Promise<string> {
   const cleanConfig = sanitizeCalendarConfig(input.config);
   const rawThumb = input.thumbnailOverride || input.sheets[0]?.front?.image?.src || '';
   const thumbnail = await generateJobThumbnail(rawThumb);
@@ -227,163 +201,101 @@ export async function createMockupJob(uid: string, input: SaveJobInput): Promise
   const cleanTitle = clampString(input.title.trim() || 'Project Mockup Baru', 120);
 
   const sanitizedSheets = await Promise.all(
-    input.sheets.slice(0, 16).map(async (sheet, idx) => {
-      const sheetDocId = `sheet_${idx + 1}`;
-      return {
-        sheetDocId,
-        sheetNumber: idx + 1,
-        front: await sanitizePageFace(sheet.front, `s${idx + 1}_front`),
-        back: await sanitizePageFace(sheet.back, `s${idx + 1}_back`),
-      };
-    })
+    input.sheets.slice(0, 16).map(async (sheet, idx) => ({
+      id: `sheet_${idx + 1}`,
+      sheetNumber: idx + 1,
+      front: await sanitizePageFace(sheet.front, `s${idx + 1}_front`),
+      back: await sanitizePageFace(sheet.back, `s${idx + 1}_back`),
+    }))
   );
 
-  try {
-    const batch = writeBatch(db);
-    const jobRef = doc(db, 'jobs', jobId);
-
-    batch.set(jobRef, {
-      id: jobId,
-      ownerId: uid,
+  const res = await fetch('/api/jobs', {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
       title: cleanTitle,
       clientName: clampString(input.clientName.trim(), 120),
       notes: clampString(input.notes.trim(), 600),
       status: safeStatus,
-      calendarType: cleanConfig.calendarType,
-      sheetCount: cleanConfig.sheetCount,
-      printSides: cleanConfig.printSides,
       dimensionsLabel: buildDimensionsLabel(cleanConfig),
       thumbnail,
       config: cleanConfig,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+      sheets: sanitizedSheets,
+    }),
+  });
 
-    for (const s of sanitizedSheets) {
-      const sheetRef = doc(db, 'jobs', jobId, 'sheets', s.sheetDocId);
-      batch.set(sheetRef, {
-        id: s.sheetDocId,
-        jobId,
-        ownerId: uid,
-        sheetNumber: s.sheetNumber,
-        front: s.front,
-        back: s.back,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
-    return jobId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, jobPath);
+  const data = (await res.json().catch(() => ({}))) as { jobId?: string; error?: string };
+  if (!res.ok || !data.jobId) {
+    throw new Error(data.error || 'Gagal menyimpan project baru.');
   }
+
+  await notifyListeners();
+  return data.jobId;
 }
 
 export async function updateMockupJobFull(
-  uid: string,
+  _uid: string,
   jobId: string,
   input: SaveJobInput
 ): Promise<void> {
-  const jobPath = `jobs/${jobId}`;
-
   const cleanConfig = sanitizeCalendarConfig(input.config);
   const rawThumb = input.thumbnailOverride || input.sheets[0]?.front?.image?.src || '';
   const thumbnail = await generateJobThumbnail(rawThumb);
   const cleanTitle = clampString(input.title.trim() || 'Project Mockup', 120);
 
   const sanitizedSheets = await Promise.all(
-    input.sheets.slice(0, 16).map(async (sheet, idx) => {
-      const sheetDocId = `sheet_${idx + 1}`;
-      return {
-        sheetDocId,
-        sheetNumber: idx + 1,
-        front: await sanitizePageFace(sheet.front, `s${idx + 1}_front`),
-        back: await sanitizePageFace(sheet.back, `s${idx + 1}_back`),
-      };
-    })
+    input.sheets.slice(0, 16).map(async (sheet, idx) => ({
+      id: `sheet_${idx + 1}`,
+      sheetNumber: idx + 1,
+      front: await sanitizePageFace(sheet.front, `s${idx + 1}_front`),
+      back: await sanitizePageFace(sheet.back, `s${idx + 1}_back`),
+    }))
   );
 
-  try {
-    const existingSnap = await getDocs(
-      query(
-        collection(db, 'jobs', jobId, 'sheets'),
-        where('ownerId', '==', uid),
-        where('jobId', '==', jobId)
-      )
-    );
-    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
-    const nextIds = new Set(sanitizedSheets.map((s) => s.sheetDocId));
-
-    const batch = writeBatch(db);
-    const jobRef = doc(db, 'jobs', jobId);
-
-    batch.update(jobRef, {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'PUT',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
       title: cleanTitle,
       clientName: clampString(input.clientName.trim(), 120),
       notes: clampString(input.notes.trim(), 600),
       status: input.status,
-      calendarType: cleanConfig.calendarType,
-      sheetCount: cleanConfig.sheetCount,
-      printSides: cleanConfig.printSides,
       dimensionsLabel: buildDimensionsLabel(cleanConfig),
       thumbnail,
       config: cleanConfig,
-      updatedAt: serverTimestamp(),
-    });
+      sheets: sanitizedSheets,
+    }),
+  });
 
-    for (const s of sanitizedSheets) {
-      const sheetRef = doc(db, 'jobs', jobId, 'sheets', s.sheetDocId);
-      if (existingIds.has(s.sheetDocId)) {
-        batch.update(sheetRef, {
-          sheetNumber: s.sheetNumber,
-          front: s.front,
-          back: s.back,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(sheetRef, {
-          id: s.sheetDocId,
-          jobId,
-          ownerId: uid,
-          sheetNumber: s.sheetNumber,
-          front: s.front,
-          back: s.back,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-
-    for (const oldId of existingIds) {
-      if (!nextIds.has(oldId)) {
-        batch.delete(doc(db, 'jobs', jobId, 'sheets', oldId));
-      }
-    }
-
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, jobPath);
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memperbarui project.');
   }
+
+  await notifyListeners();
 }
 
 export async function updateMockupJobMetadata(
   jobId: string,
   patch: { title: string; clientName: string; notes: string; status: JobStatus }
 ): Promise<void> {
-  const jobPath = `jobs/${jobId}`;
-  try {
-    const jobRef = doc(db, 'jobs', jobId);
-    await updateDoc(jobRef, {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/metadata`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
       title: clampString(patch.title.trim() || 'Project Mockup', 120),
       clientName: clampString(patch.clientName.trim(), 120),
       notes: clampString(patch.notes.trim(), 600),
       status: patch.status,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, jobPath);
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memperbarui informasi project.');
   }
+
+  await notifyListeners();
 }
 
 export async function duplicateMockupJob(uid: string, source: MockupJobRecord): Promise<string> {
@@ -400,23 +312,14 @@ export async function duplicateMockupJob(uid: string, source: MockupJobRecord): 
   });
 }
 
-export async function deleteMockupJob(uid: string, jobId: string): Promise<void> {
-  const jobPath = `jobs/${jobId}`;
-  try {
-    const sheetsSnap = await getDocs(
-      query(
-        collection(db, 'jobs', jobId, 'sheets'),
-        where('ownerId', '==', uid),
-        where('jobId', '==', jobId)
-      )
-    );
-    const batch = writeBatch(db);
-    for (const d of sheetsSnap.docs) {
-      batch.delete(d.ref);
-    }
-    batch.delete(doc(db, 'jobs', jobId));
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, jobPath);
+export async function deleteMockupJob(_uid: string, jobId: string): Promise<void> {
+  const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders(),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal menghapus project.');
   }
+  await notifyListeners();
 }

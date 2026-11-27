@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { Download, Images, SlidersHorizontal } from 'lucide-react';
-import { getSheetDimensions } from '../data/calendarData';
+import { getSheetDimensions, getSheetTabLabel, getSlotPageTag } from '../data/calendarData';
 import type { CalendarConfig, CalendarSheet, PageConfig, SheetSide } from '../types/calendar';
 import { CalendarMockup } from './CalendarMockup';
 
@@ -95,7 +95,8 @@ export const OverviewGrid: React.FC<OverviewGridProps> = ({
               >
                 <div className="px-4 py-2.5 border-b border-[#ECEEF2] bg-[#FAFBFD] flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-[#18181B] truncate">
-                    Lembar {sheet.sheetNumber} · {dims.categoryLabel}
+                    {getSheetTabLabel(idx, sheets.length, config.printSides)} (Lembar{' '}
+                    {sheet.sheetNumber})
                   </span>
                   <span className="text-[#64748B] font-mono-num shrink-0">
                     {dims.widthCm.toFixed(1)} × {dims.heightCm.toFixed(1)} cm
@@ -105,8 +106,16 @@ export const OverviewGrid: React.FC<OverviewGridProps> = ({
                 <div className="grid grid-cols-2 divide-x divide-[#ECEEF2]">
                   {(
                     [
-                      { side: 'front' as SheetSide, title: 'Sisi Depan (A)', page: sheet.front },
-                      { side: 'back' as SheetSide, title: 'Sisi Belakang (B)', page: sheet.back },
+                      {
+                        side: 'front' as SheetSide,
+                        title: `${getSlotPageTag(idx, sheets.length, 'front', config.printSides)} (Depan)`,
+                        page: sheet.front,
+                      },
+                      {
+                        side: 'back' as SheetSide,
+                        title: `${getSlotPageTag(idx, sheets.length, 'back', config.printSides)} (Belakang)`,
+                        page: sheet.back,
+                      },
                     ] as const
                   ).map(({ side, title, page }) => {
                     const isActiveSide = idx === activeSheetIndex && activeSide === side;

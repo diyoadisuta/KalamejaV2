@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   Box,
   ChevronLeft,
@@ -25,13 +24,19 @@ import {
   cmToPx300Dpi,
   createInitialSheets,
   getSheetDimensions,
+  getSheetTabLabel,
   INITIAL_CONFIG,
   PAGE_ROLE_OPTIONS,
   resizeSheetsPreservingEdits,
   SAMPLE_PHOTOS,
   STUDIO_BACKDROPS,
 } from './data/calendarData';
-import { auth, googleProvider } from './firebase';
+import {
+  type AppUser,
+  fetchCurrentSessionUser,
+  loginWithCredentials,
+  logoutSession,
+} from './services/authService';
 import {
   createMockupJob,
   deleteMockupJob,
@@ -91,8 +96,8 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Auth & Job List (Firestore CRUD) state
-  const [user, setUser] = useState<User | null>(null);
+  // Auth & Job List (Database CRUD) state
+  const [user, setUser] = useState<AppUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [jobs, setJobs] = useState<MockupJobRecord[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
@@ -120,15 +125,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthLoading(false);
-    });
-    return () => unsub();
+    let mounted = true;
+    fetchCurrentSessionUser()
+      .then((sessionUser) => {
+        if (mounted) {
+          setUser(sessionUser);
+          setAuthLoading(false);
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setUser(null);
+          setAuthLoading(false);
+        }
+      });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (!user || !user.emailVerified) {
+    if (!user) {
       setJobs([]);
       setJobsLoading(false);
       return;
@@ -147,20 +164,19 @@ export default function App() {
     return () => unsub();
   }, [user]);
 
-  const handleSignIn = useCallback(async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-      showNotice('Berhasil masuk dengan akun Google.');
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        showNotice('Gagal masuk dengan Google. Coba lagi.');
-      }
-    }
-  }, [showNotice]);
+  const handleSignIn = useCallback(
+    async (username: string, password: string) => {
+      const loggedInUser = await loginWithCredentials(username, password);
+      setUser(loggedInUser);
+      showNotice(`Berhasil masuk sebagai ${loggedInUser.displayName}.`);
+    },
+    [showNotice]
+  );
 
   const handleSignOut = useCallback(async () => {
-    await signOut(auth);
+    await logoutSession();
+    setUser(null);
+    setJobs([]);
     setActiveJobId(null);
     setActiveJobTitle('');
     setActiveJobClient('');
@@ -182,17 +198,24 @@ export default function App() {
   const nextSheet = sheets[nextSheetIdx] ?? activeSheet;
 
   // Determine which pages & physical sheet indices sit on the Front vs Back inclines of the 3D calendar
-  const frontDisplaySheetIdx = effectiveSide === 'front' ? safeSheetIdx : nextSheetIdx;
-  const backDisplaySheetIdx =
-    effectiveSide === 'back' ? safeSheetIdx : sheets.length === 1 ? safeSheetIdx : prevSheetIdx;
+  // Spread-based view:
+  // - Cover Depan (sheet 0, front): Front shows Sheet 0 Front, Back has NO paper (only stand).
+  // - Hal 1-2..11-12 (sheet i): Front incline shows Sheet i Front, Back incline shows Sheet i-1 Back (or Sheet i Back when side='back' is selected).
+  // - Cover Belakang (last sheet, side='back'): Front incline has NO paper (all sheets flipped to back!), Back incline shows Last Sheet Back.
+  const isAllFlippedToBack =
+    isDouble && sheets.length >= 2 && safeSheetIdx === sheets.length - 1 && effectiveSide === 'back';
+  const hasFrontSheetOnStand = !isAllFlippedToBack;
+  const hasFlippedSheetsOnBack = safeSheetIdx > 0 || effectiveSide === 'back';
 
-  const frontDisplayPage: PageConfig =
-    effectiveSide === 'front' ? activeSheet.front : nextSheet.front;
-  const backDisplayPage: PageConfig | null = !isDouble
-    ? null
-    : effectiveSide === 'back'
-      ? activeSheet.back
-      : sheets.length === 1
+  const frontDisplaySheetIdx = safeSheetIdx;
+  const backDisplaySheetIdx =
+    effectiveSide === 'back' ? safeSheetIdx : Math.max(0, safeSheetIdx - 1);
+
+  const frontDisplayPage: PageConfig = activeSheet.front;
+  const backDisplayPage: PageConfig | null =
+    !hasFlippedSheetsOnBack || !isDouble
+      ? null
+      : effectiveSide === 'back'
         ? activeSheet.back
         : prevSheet.back;
 
@@ -759,7 +782,9 @@ export default function App() {
   const handleSelectSheetWithFlip = useCallback(
     (nextIdx: number, forcedDir?: 1 | -1) => {
       if (nextIdx < 0 || nextIdx >= sheets.length) return;
-      if (nextIdx === safeSheetIdx && effectiveSide === 'front') return;
+      const isLastBackCover = isDouble && sheets.length >= 2 && nextIdx === sheets.length - 1;
+      const targetSide: SheetSide = isLastBackCover ? 'back' : 'front';
+      if (nextIdx === safeSheetIdx && effectiveSide === targetSide) return;
 
       const dir: 1 | -1 = forcedDir ?? (nextIdx >= safeSheetIdx ? 1 : -1);
 
@@ -775,9 +800,13 @@ export default function App() {
             flipDims
           );
         }
+        const targetAngle: CameraAngle =
+          targetSide === 'back' ? 'back' : config.calendarType === 'wall' ? 'front' : 'left-34';
+        setConfig((prev) => ({ ...prev, cameraAngle: targetAngle }));
+        viewer3dRef.current?.setCameraPreset(targetAngle);
       }
       setActiveSheetIndex(nextIdx);
-      setActiveSide('front');
+      setActiveSide(targetSide);
     },
     [config, effectiveSide, isDouble, safeSheetIdx, sheets, workspaceView]
   );
@@ -1134,6 +1163,8 @@ export default function App() {
                   config={config}
                   frontDisplayPage={frontDisplayPage}
                   backDisplayPage={backDisplayPage}
+                  hasFrontSheet={hasFrontSheetOnStand}
+                  hasBackSheet={hasFlippedSheetsOnBack}
                   frontDisplayDims={frontDisplayDims}
                   backDisplayDims={backDisplayDims}
                   activeSheetIndex={safeSheetIdx}
@@ -1195,12 +1226,7 @@ export default function App() {
               <div className="flex-1 flex items-center gap-1.5 overflow-x-auto studio-scroll py-0.5">
                 {sheets.map((sheet, idx) => {
                   const active = idx === safeSheetIdx;
-                  const shortTag =
-                    idx === 0
-                      ? 'Cover Depan'
-                      : sheets.length >= 2 && idx === sheets.length - 1
-                        ? 'Cover Blkg'
-                        : `Lbr ${sheet.sheetNumber}`;
+                  const shortTag = getSheetTabLabel(idx, sheets.length, config.printSides);
                   return (
                     <button
                       key={sheet.id}
@@ -1316,7 +1342,7 @@ export default function App() {
             jobsLoading={jobsLoading}
             activeJobId={activeJobId}
             busyJobId={busyJobId}
-            onSignIn={() => void handleSignIn()}
+            onSignIn={handleSignIn}
             onSignOut={() => void handleSignOut()}
             onOpenJob={(job) => void handleOpenJob(job)}
             onCreateBlankProject={handleCreateBlankProject}
@@ -1363,7 +1389,7 @@ export default function App() {
         config={config}
         sheets={sheets}
         isSaving={isSavingJob}
-        onSignIn={() => void handleSignIn()}
+        onSignIn={handleSignIn}
         onClose={() => setSaveModalOpen(false)}
         onSubmit={(meta) => void handleSubmitSaveJob(meta)}
       />

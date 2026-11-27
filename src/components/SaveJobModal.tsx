@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
-import { LogIn, Save, X } from 'lucide-react';
+import { KeyRound, LogIn, Save, User as UserIcon, X } from 'lucide-react';
+import type { AppUser } from '../services/authService';
 import type { CalendarConfig, CalendarSheet, JobStatus } from '../types/calendar';
 
 export const JOB_STATUS_OPTIONS: Array<{ id: JobStatus; label: string; hint: string }> = [
@@ -14,7 +14,7 @@ export const JOB_STATUS_OPTIONS: Array<{ id: JobStatus; label: string; hint: str
 interface SaveJobModalProps {
   isOpen: boolean;
   mode: 'create' | 'update';
-  user: User | null;
+  user: AppUser | null;
   authLoading: boolean;
   initialTitle: string;
   initialClientName: string;
@@ -23,7 +23,7 @@ interface SaveJobModalProps {
   config: CalendarConfig;
   sheets: CalendarSheet[];
   isSaving: boolean;
-  onSignIn: () => void;
+  onSignIn: (username: string, password: string) => Promise<void>;
   onClose: () => void;
   onSubmit: (data: {
     title: string;
@@ -55,6 +55,10 @@ export const SaveJobModal: React.FC<SaveJobModalProps> = ({
   const [status, setStatus] = useState<JobStatus>(
     mode === 'create' && initialStatus === 'done' ? 'draft' : initialStatus
   );
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -62,8 +66,24 @@ export const SaveJobModal: React.FC<SaveJobModalProps> = ({
       setClientName(initialClientName);
       setNotes(initialNotes);
       setStatus(mode === 'create' && initialStatus === 'done' ? 'draft' : initialStatus);
+      setLoginError(null);
     }
   }, [initialClientName, initialNotes, initialStatus, initialTitle, isOpen, mode]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginUsername.trim() || !loginPassword || isSubmittingLogin) return;
+    setLoginError(null);
+    setIsSubmittingLogin(true);
+    try {
+      await onSignIn(loginUsername.trim(), loginPassword);
+      setLoginPassword('');
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Gagal masuk. Periksa username/password.');
+    } finally {
+      setIsSubmittingLogin(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -118,17 +138,57 @@ export const SaveJobModal: React.FC<SaveJobModalProps> = ({
         </div>
 
         {!user ? (
-          <div className="p-6 text-center space-y-4">
-            <div className="space-y-1.5">
+          <form onSubmit={handleLoginSubmit} className="p-5 space-y-4">
+            <div className="space-y-1">
               <div className="text-sm font-semibold text-[#18181B]">
-                Masuk dengan Google untuk Menyimpan Job List
+                Login Tim Internal untuk Menyimpan Job List
               </div>
-              <p className="text-xs text-[#64748B] max-w-sm mx-auto leading-relaxed">
-                Project mockup yang sedang Anda kerjakan di Studio tidak akan hilang. Login sekali
-                agar semua project tersimpan aman dan bisa dibuka kembali kapan saja.
+              <p className="text-xs text-[#64748B] leading-relaxed">
+                Desain kalender yang sedang Anda kerjakan di Studio tetap aman. Silakan login agar
+                project tersimpan ke database server.
               </p>
             </div>
-            <div className="flex items-center justify-center gap-2 pt-1">
+
+            {loginError && (
+              <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                {loginError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#18181B] mb-1">Username</label>
+                <div className="relative">
+                  <UserIcon className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    placeholder="Contoh: admin"
+                    className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E5EC] rounded-lg focus:outline-none focus:border-[#18181B]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#18181B] mb-1">Password</label>
+                <div className="relative">
+                  <KeyRound className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Masukkan password"
+                    className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E5EC] rounded-lg focus:outline-none focus:border-[#18181B]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={onClose}
@@ -137,16 +197,15 @@ export const SaveJobModal: React.FC<SaveJobModalProps> = ({
                 Nanti Saja
               </button>
               <button
-                type="button"
-                disabled={authLoading}
-                onClick={onSignIn}
+                type="submit"
+                disabled={authLoading || isSubmittingLogin || !loginUsername.trim() || !loginPassword}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#18181B] rounded-lg hover:bg-[#27272A] disabled:opacity-50 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                Masuk dengan Google
+                {isSubmittingLogin ? 'Memeriksa...' : 'Login & Lanjutkan'}
               </button>
             </div>
-          </div>
+          </form>
         ) : (
           <form onSubmit={handleSubmit} className="p-5 space-y-4">
             {/* Spec summary bar */}

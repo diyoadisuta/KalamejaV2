@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   Copy,
   Edit3,
   FolderOpen,
+  KeyRound,
   Lock,
   LogIn,
   LogOut,
@@ -11,19 +11,21 @@ import {
   Save,
   Search,
   Trash2,
+  User as UserIcon,
   X,
 } from 'lucide-react';
+import type { AppUser } from '../services/authService';
 import type { CalendarType, JobStatus, MockupJobRecord } from '../types/calendar';
 import { JOB_STATUS_OPTIONS } from './SaveJobModal';
 
 interface JobListViewProps {
-  user: User | null;
+  user: AppUser | null;
   authLoading: boolean;
   jobs: MockupJobRecord[];
   jobsLoading: boolean;
   activeJobId: string | null;
   busyJobId: string | null;
-  onSignIn: () => void;
+  onSignIn: (username: string, password: string) => Promise<void>;
   onSignOut: () => void;
   onOpenJob: (job: MockupJobRecord) => void;
   onCreateBlankProject: () => void;
@@ -85,6 +87,27 @@ export const JobListView: React.FC<JobListViewProps> = ({
   const [editStatus, setEditStatus] = useState<JobStatus>('draft');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
+  // Simple Login form state
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginUsername.trim() || !loginPassword || isSubmittingLogin) return;
+    setLoginError(null);
+    setIsSubmittingLogin(true);
+    try {
+      await onSignIn(loginUsername.trim(), loginPassword);
+      setLoginPassword('');
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Gagal masuk. Periksa username/password.');
+    } finally {
+      setIsSubmittingLogin(false);
+    }
+  };
+
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return jobs.filter((job) => {
@@ -135,31 +158,69 @@ export const JobListView: React.FC<JobListViewProps> = ({
 
   if (!user) {
     return (
-      <div className="max-w-2xl mx-auto px-5 py-16">
-        <div className="bg-white border border-[#E4E6EB] rounded-2xl p-8 text-center space-y-5 shadow-2xs">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#F4F5F7] border border-[#E4E6EB] flex items-center justify-center text-[#18181B]">
-            <FolderOpen className="w-5 h-5" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-xl font-bold tracking-tight text-[#18181B]">
-              Job List Project Mockup
+      <div className="max-w-md mx-auto px-5 py-14">
+        <div className="bg-white border border-[#E4E6EB] rounded-2xl p-7 space-y-5 shadow-2xs">
+          <div className="text-center space-y-2">
+            <div className="w-11 h-11 mx-auto rounded-2xl bg-[#F4F5F7] border border-[#E4E6EB] flex items-center justify-center text-[#18181B]">
+              <FolderOpen className="w-5 h-5" />
+            </div>
+            <h1 className="text-lg font-bold tracking-tight text-[#18181B]">
+              Login Job List Studio
             </h1>
-            <p className="text-xs leading-relaxed text-[#64748B] max-w-md mx-auto">
-              Simpan banyak project kalender meja &amp; kalender dinding lengkap dengan ukuran,
-              desain, dan file gambar per halaman. Masuk dengan akun Google agar semua job tersimpan
-              aman dan dapat dibuka kembali di perangkat mana saja.
+            <p className="text-xs leading-relaxed text-[#64748B]">
+              Masuk dengan akun tim internal untuk menyimpan dan membuka kembali daftar project
+              kalender meja &amp; dinding dari database server.
             </p>
           </div>
-          <div className="pt-1">
+
+          <form onSubmit={handleLoginSubmit} className="space-y-3.5">
+            {loginError && (
+              <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                {loginError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#18181B] mb-1">Username</label>
+              <div className="relative">
+                <UserIcon className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  placeholder="Masukkan username (contoh: admin)"
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E5EC] rounded-lg focus:outline-none focus:border-[#18181B]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#18181B] mb-1">Password</label>
+              <div className="relative">
+                <KeyRound className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Masukkan password"
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E5EC] rounded-lg focus:outline-none focus:border-[#18181B]"
+                />
+              </div>
+            </div>
+
             <button
-              type="button"
-              onClick={onSignIn}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#18181B] rounded-lg hover:bg-[#27272A] transition-colors cursor-pointer"
+              type="submit"
+              disabled={isSubmittingLogin || !loginUsername.trim() || !loginPassword}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#18181B] rounded-lg hover:bg-[#27272A] disabled:opacity-50 transition-colors cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
-              Masuk dengan Google
+              {isSubmittingLogin ? 'Memeriksa...' : 'Masuk ke Job List'}
             </button>
-          </div>
+          </form>
         </div>
       </div>
     );

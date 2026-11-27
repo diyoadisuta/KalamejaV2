@@ -613,6 +613,38 @@ export function getWireCountForWidth(widthCm: number): number {
   return Math.max(6, Math.min(28, Math.round(widthCm * 0.65)));
 }
 
+export function getSheetTabLabel(
+  sheetIndex: number,
+  totalSheets: number,
+  printSides: PrintSides
+): string {
+  if (sheetIndex === 0) return 'Cover Depan';
+  if (totalSheets >= 2 && sheetIndex === totalSheets - 1) return 'Cover Belakang';
+  if (printSides === 'double') {
+    const startPage = sheetIndex * 2 - 1;
+    const endPage = sheetIndex * 2;
+    return `Hal ${startPage}-${endPage}`;
+  }
+  return `Hal ${sheetIndex}`;
+}
+
+export function getSlotPageTag(
+  sheetIndex: number,
+  totalSheets: number,
+  side: 'front' | 'back',
+  printSides: PrintSides
+): string {
+  if (sheetIndex === 0 && side === 'front') return 'Cover Depan';
+  if (totalSheets >= 2 && sheetIndex === totalSheets - 1 && side === 'back') return 'Cover Belakang';
+  if (printSides === 'double') {
+    if (sheetIndex === 0 && side === 'back') return 'Hal 1 (Balik Cover)';
+    const pageNum = side === 'front' ? sheetIndex * 2 - 1 : sheetIndex * 2;
+    return `Hal ${pageNum}`;
+  }
+  if (totalSheets >= 2 && sheetIndex === totalSheets - 1 && side === 'front') return 'Cover Belakang';
+  return `Hal ${sheetIndex}`;
+}
+
 export interface SheetDimensionsInfo {
   category: 'front-cover' | 'inner' | 'back-cover';
   categoryLabel: string;
@@ -646,9 +678,12 @@ export function getSheetDimensions(
     };
   }
 
+  const startPage = config.printSides === 'double' ? sheetIndex * 2 - 1 : sheetIndex;
+  const endPage = config.printSides === 'double' ? sheetIndex * 2 : sheetIndex;
   return {
     category: 'inner',
-    categoryLabel: 'Isi Kalender',
+    categoryLabel:
+      config.printSides === 'double' ? `Hal ${startPage}-${endPage}` : `Hal ${startPage}`,
     widthCm: config.widthCm,
     heightCm: config.heightCm,
   };

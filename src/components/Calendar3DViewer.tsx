@@ -43,6 +43,8 @@ interface Calendar3DViewerProps {
   config: CalendarConfig;
   frontDisplayPage: PageConfig;
   backDisplayPage: PageConfig | null; // null in 1-sided mode -> blank paper back
+  hasFrontSheet: boolean; // false when all sheets are flipped to the back (Cover Belakang view)
+  hasBackSheet: boolean; // false when on Sheet 1 Front (Cover Depan) so back incline shows only hardboard stand
   frontDisplayDims: SheetSizeCm;
   backDisplayDims: SheetSizeCm;
   activeSheetIndex: number;
@@ -115,6 +117,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       config,
       frontDisplayPage,
       backDisplayPage,
+      hasFrontSheet,
+      hasBackSheet,
       frontDisplayDims,
       backDisplayDims,
       activeSheetIndex,
@@ -235,8 +239,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
         powerPreference: 'high-performance',
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.06;
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.toneMappingExposure = 0.96;
       renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -261,6 +265,7 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environment = envTex;
+      scene.environmentIntensity = 0.35;
       pmremGenerator.dispose();
 
       const width = container.clientWidth || 800;
@@ -277,12 +282,12 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       controls.maxDistance = 19;
       controls.rotateSpeed = 0.85;
 
-      // Balanced studio lighting illuminating both front and back cleanly when orbiting 360
-      const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0xd8dce5, 0.94);
+      // Balanced, soft studio lighting without harsh specular washout on paper
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0xd4d8e2, 0.72);
       scene.add(hemiLight);
 
-      const keyLight = new THREE.DirectionalLight(0xfff6ea, 1.48);
-      keyLight.position.set(3.4, 5.8, 4.8);
+      const keyLight = new THREE.DirectionalLight(0xfffaf2, 0.92);
+      keyLight.position.set(3.2, 5.4, 4.4);
       keyLight.castShadow = !isSoftwareGl;
       keyLight.shadow.mapSize.set(1024, 1024);
       keyLight.shadow.camera.near = 1;
@@ -296,8 +301,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       keyLight.shadow.normalBias = 0.02;
       scene.add(keyLight);
 
-      const backFillLight = new THREE.DirectionalLight(0xeef4ff, 0.95);
-      backFillLight.position.set(-3.2, 4.2, -4.6);
+      const backFillLight = new THREE.DirectionalLight(0xf0f4ff, 0.68);
+      backFillLight.position.set(-3.0, 4.0, -4.4);
       scene.add(backFillLight);
 
       const deskGeo = new THREE.PlaneGeometry(42, 42);
@@ -357,35 +362,41 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
 
       const frontMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.72,
-        metalness: 0.02,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
       });
       const backMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.72,
-        metalness: 0.02,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
       });
       const flipFrontMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.68,
-        metalness: 0.02,
+        roughness: 0.9,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
         side: THREE.FrontSide,
       });
       const flipBackMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.7,
-        metalness: 0.02,
+        roughness: 0.9,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
         side: THREE.FrontSide, // flipBackMesh geometry is rotated Y=PI so its front faces -Z cleanly!
       });
       const standFrontMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.88,
-        metalness: 0.04,
+        roughness: 0.92,
+        metalness: 0.02,
+        envMapIntensity: 0.3,
       });
       const standSideMat = new THREE.MeshStandardMaterial({
         color: 0x24262b,
-        roughness: 0.88,
-        metalness: 0.04,
+        roughness: 0.92,
+        metalness: 0.02,
+        envMapIntensity: 0.3,
       });
       const wireMat = new THREE.MeshStandardMaterial({
         color: 0x232529,
@@ -1130,116 +1141,124 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
         baseMesh.receiveShadow = true;
         rt.calendarGroup.add(baseMesh);
 
-        // 4. Front Paper Stack Block (with underlying inner stack peeking out when cover size differs)
-        const frontStackPivot = new THREE.Group();
-        frontStackPivot.position.set(0, apexY, 0);
-        frontStackPivot.rotation.x = -tilt;
-        rt.calendarGroup.add(frontStackPivot);
+        // 4. Front Paper Stack Block (hidden when all sheets are flipped to back on Cover Belakang)
+        if (hasFrontSheet) {
+          const frontStackPivot = new THREE.Group();
+          frontStackPivot.position.set(0, apexY, 0);
+          frontStackPivot.rotation.x = -tilt;
+          rt.calendarGroup.add(frontStackPivot);
 
-        if (hasDistinctFront) {
-          const underThick = Math.max(0.008, frontStackThick - 0.006);
-          const underGeo = trackGeo(new THREE.BoxGeometry(innerW - 0.014, innerH, underThick));
-          const underMesh = new THREE.Mesh(underGeo, rt.paperEdgeMat);
-          underMesh.position.set(0, -innerH / 2, boardThick / 2 + underThick / 2 + 0.002);
-          underMesh.castShadow = true;
-          underMesh.receiveShadow = true;
-          frontStackPivot.add(underMesh);
+          if (hasDistinctFront) {
+            const underThick = Math.max(0.008, frontStackThick - 0.006);
+            const underGeo = trackGeo(new THREE.BoxGeometry(innerW - 0.014, innerH, underThick));
+            const underMesh = new THREE.Mesh(underGeo, rt.paperEdgeMat);
+            underMesh.position.set(0, -innerH / 2, boardThick / 2 + underThick / 2 + 0.002);
+            underMesh.castShadow = true;
+            underMesh.receiveShadow = true;
+            frontStackPivot.add(underMesh);
 
-          const topSheetThick = 0.007;
-          const topGeo = trackGeo(new THREE.BoxGeometry(frontW - 0.012, frontH, topSheetThick));
-          const topMesh = new THREE.Mesh(topGeo, [
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.frontMat,
-            rt.paperEdgeMat,
-          ]);
-          topMesh.position.set(
-            0,
-            -frontH / 2,
-            boardThick / 2 + underThick + topSheetThick / 2 + 0.0035
-          );
-          topMesh.castShadow = true;
-          topMesh.receiveShadow = true;
-          frontStackPivot.add(topMesh);
-        } else {
-          const frontStackGeo = trackGeo(
-            new THREE.BoxGeometry(frontW - 0.012, frontH, frontStackThick)
-          );
-          const frontStackMesh = new THREE.Mesh(frontStackGeo, [
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.frontMat,
-            rt.paperEdgeMat,
-          ]);
-          frontStackMesh.position.set(
-            0,
-            -frontH / 2,
-            boardThick / 2 + frontStackThick / 2 + 0.002
-          );
-          frontStackMesh.castShadow = true;
-          frontStackMesh.receiveShadow = true;
-          frontStackPivot.add(frontStackMesh);
+            const topSheetThick = 0.007;
+            const topGeo = trackGeo(new THREE.BoxGeometry(frontW - 0.012, frontH, topSheetThick));
+            const topMesh = new THREE.Mesh(topGeo, [
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.frontMat,
+              rt.paperEdgeMat,
+            ]);
+            topMesh.position.set(
+              0,
+              -frontH / 2,
+              boardThick / 2 + underThick + topSheetThick / 2 + 0.0035
+            );
+            topMesh.castShadow = true;
+            topMesh.receiveShadow = true;
+            frontStackPivot.add(topMesh);
+          } else {
+            const frontStackGeo = trackGeo(
+              new THREE.BoxGeometry(frontW - 0.012, frontH, frontStackThick)
+            );
+            const frontStackMesh = new THREE.Mesh(frontStackGeo, [
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.frontMat,
+              rt.paperEdgeMat,
+            ]);
+            frontStackMesh.position.set(
+              0,
+              -frontH / 2,
+              boardThick / 2 + frontStackThick / 2 + 0.002
+            );
+            frontStackMesh.castShadow = true;
+            frontStackMesh.receiveShadow = true;
+            frontStackPivot.add(frontStackMesh);
+          }
         }
 
-        // 5. Back Flipped Paper Stack Block (material 5 = -Z face, upright & un-mirrored from behind!)
-        const backStackPivot = new THREE.Group();
-        backStackPivot.position.set(0, apexY, 0);
-        backStackPivot.rotation.x = tilt;
-        rt.calendarGroup.add(backStackPivot);
+        // 5. Back Flipped Paper Stack Block (only rendered if at least 1 sheet has been flipped to the back!)
+        if (hasBackSheet) {
+          const backStackPivot = new THREE.Group();
+          backStackPivot.position.set(0, apexY, 0);
+          backStackPivot.rotation.x = tilt;
+          rt.calendarGroup.add(backStackPivot);
 
-        if (hasDistinctBack) {
-          const underBackThick = Math.max(0.006, backStackThick - 0.006);
-          const underBackGeo = trackGeo(
-            new THREE.BoxGeometry(innerW - 0.016, innerH, underBackThick)
-          );
-          const underBackMesh = new THREE.Mesh(underBackGeo, rt.paperEdgeMat);
-          underBackMesh.position.set(0, -innerH / 2, -(boardThick / 2 + underBackThick / 2 + 0.002));
-          underBackMesh.castShadow = true;
-          underBackMesh.receiveShadow = true;
-          backStackPivot.add(underBackMesh);
+          if (hasDistinctBack) {
+            const underBackThick = Math.max(0.006, backStackThick - 0.006);
+            const underBackGeo = trackGeo(
+              new THREE.BoxGeometry(innerW - 0.016, innerH, underBackThick)
+            );
+            const underBackMesh = new THREE.Mesh(underBackGeo, rt.paperEdgeMat);
+            underBackMesh.position.set(
+              0,
+              -innerH / 2,
+              -(boardThick / 2 + underBackThick / 2 + 0.002)
+            );
+            underBackMesh.castShadow = true;
+            underBackMesh.receiveShadow = true;
+            backStackPivot.add(underBackMesh);
 
-          const topBackThick = 0.007;
-          const topBackGeo = trackGeo(new THREE.BoxGeometry(backW - 0.014, backH, topBackThick));
-          const topBackMesh = new THREE.Mesh(topBackGeo, [
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.backMat,
-          ]);
-          topBackMesh.position.set(
-            0,
-            -backH / 2,
-            -(boardThick / 2 + underBackThick + topBackThick / 2 + 0.0035)
-          );
-          topBackMesh.castShadow = true;
-          topBackMesh.receiveShadow = true;
-          backStackPivot.add(topBackMesh);
-        } else {
-          const backStackGeo = trackGeo(
-            new THREE.BoxGeometry(backW - 0.014, backH, backStackThick)
-          );
-          const backStackMesh = new THREE.Mesh(backStackGeo, [
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.paperEdgeMat,
-            rt.backMat,
-          ]);
-          backStackMesh.position.set(
-            0,
-            -backH / 2,
-            -(boardThick / 2 + backStackThick / 2 + 0.002)
-          );
-          backStackMesh.castShadow = true;
-          backStackMesh.receiveShadow = true;
-          backStackPivot.add(backStackMesh);
+            const topBackThick = 0.007;
+            const topBackGeo = trackGeo(new THREE.BoxGeometry(backW - 0.014, backH, topBackThick));
+            const topBackMesh = new THREE.Mesh(topBackGeo, [
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.backMat,
+            ]);
+            topBackMesh.position.set(
+              0,
+              -backH / 2,
+              -(boardThick / 2 + underBackThick + topBackThick / 2 + 0.0035)
+            );
+            topBackMesh.castShadow = true;
+            topBackMesh.receiveShadow = true;
+            backStackPivot.add(topBackMesh);
+          } else {
+            const backStackGeo = trackGeo(
+              new THREE.BoxGeometry(backW - 0.014, backH, backStackThick)
+            );
+            const backStackMesh = new THREE.Mesh(backStackGeo, [
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.paperEdgeMat,
+              rt.backMat,
+            ]);
+            backStackMesh.position.set(
+              0,
+              -backH / 2,
+              -(boardThick / 2 + backStackThick / 2 + 0.002)
+            );
+            backStackMesh.castShadow = true;
+            backStackMesh.receiveShadow = true;
+            backStackPivot.add(backStackMesh);
+          }
         }
 
         // 6. Subdivided Curved Double-Sided Flipping Sheet pivoted at top ring spine
@@ -1325,6 +1344,8 @@ export const Calendar3DViewer = forwardRef<Calendar3DViewerHandle, Calendar3DVie
       backDisplayDims.widthCm,
       backDisplayDims.heightCm,
       activeSheetIndex,
+      hasFrontSheet,
+      hasBackSheet,
     ]);
 
     // Update Backdrop, Desk/Wall Surface, Fog, and Material Colors

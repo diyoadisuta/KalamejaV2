@@ -13,6 +13,8 @@ import { readImageFileWithMeta } from '../utils/imageCompression';
 import {
   ACCENT_COLORS,
   cmToPx300Dpi,
+  getSheetTabLabel,
+  getSlotPageTag,
   PAGE_ROLE_OPTIONS,
   PAPER_THEMES,
   SAMPLE_PHOTOS,
@@ -823,7 +825,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="space-y-2 pb-1">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-[#52525B]">
-                      Lembar {activeSheetNumber} · Pilih Sisi
+                      {getSheetTabLabel(activeSheetIndex, sheets.length, config.printSides)} · Pilih
+                      Sisi
                     </span>
                     <button
                       type="button"
@@ -844,7 +847,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           : 'text-[#64748B] hover:text-[#18181B]'
                       }`}
                     >
-                      Sisi Depan (A)
+                      {getSlotPageTag(activeSheetIndex, sheets.length, 'front', config.printSides)}{' '}
+                      (Depan)
                     </button>
                     <button
                       type="button"
@@ -855,7 +859,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           : 'text-[#64748B] hover:text-[#18181B]'
                       }`}
                     >
-                      Sisi Belakang (B)
+                      {getSlotPageTag(activeSheetIndex, sheets.length, 'back', config.printSides)}{' '}
+                      (Belakang)
                     </button>
                   </div>
                 </div>
@@ -898,8 +903,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-bold font-mono-num px-1.5 py-0.5 rounded bg-[#18181B] text-white shrink-0">
-                      Hal {activeSheetNumber}
-                      {isDouble ? (activeSide === 'front' ? 'A' : 'B') : ''}
+                      {getSlotPageTag(
+                        activeSheetIndex,
+                        sheets.length,
+                        activeSide,
+                        config.printSides
+                      )}
                     </span>
                     <span
                       className={`text-[10px] font-semibold truncate ${
@@ -1041,14 +1050,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       const face = side === 'front' ? sheet.front : sheet.back;
                       const isCurrent = idx === activeSheetIndex && side === activeSide;
                       const isUploaded = face.image.src.startsWith('data:');
-                      const pageBadge = isDouble
-                        ? `Hal ${sheet.sheetNumber}${side === 'front' ? 'A' : 'B'}`
-                        : `Hal ${sheet.sheetNumber}`;
+                      const pageBadge = getSlotPageTag(
+                        idx,
+                        sheets.length,
+                        side,
+                        config.printSides
+                      );
                       const shortName =
                         idx === 0 && side === 'front'
                           ? 'Cover Depan'
-                          : sheets.length >= 2 && idx === sheets.length - 1 && side === 'front'
-                            ? 'Cover Blkg'
+                          : sheets.length >= 2 && idx === sheets.length - 1 && side === 'back'
+                            ? 'Cover Belakang'
                             : face.shortLabel;
 
                       return (
